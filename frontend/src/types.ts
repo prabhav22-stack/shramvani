@@ -14,6 +14,12 @@ export type TabId = "log" | "dues" | "bank";
 
 export type MicState = "idle" | "listening" | "processing" | "speaking";
 
+export interface WorkerProfile {
+  name: string;
+  trade: string;
+  upiId: string;
+}
+
 export interface WorkCard {
   id: number;
   client_name: string;
@@ -58,6 +64,11 @@ export interface LedgerItemDraft {
   uncertain?: boolean;
 }
 
+export interface SelfCorrectionItem {
+  original: number;
+  corrected: number;
+}
+
 export interface DisambiguationCandidate {
   card_id: number;
   client_name: string;
@@ -80,9 +91,11 @@ export interface ClientDueSummary {
   total_parts: number;
   total_advances: number;
   total_payments: number;
-  net_pending: number;
+  net_pending: floatLike;
   entries: LedgerEntry[];
 }
+
+type floatLike = number;
 
 export interface IncomePassbookSummary {
   month_label: string;
@@ -110,6 +123,7 @@ export interface VoiceParseResponse {
   readback_text: string;
   normalized_transcript: string;
   settlement_summary: ClientDueSummary | null;
+  corrections?: SelfCorrectionItem[];
   engine: "local" | "gemini";
 }
 

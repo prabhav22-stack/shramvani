@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import QRCode from "qrcode";
 import {
   ArrowRight,
   Award,
@@ -14,74 +15,67 @@ import {
   X,
 } from "lucide-react";
 import { TRANSLATIONS } from "../i18n/translations";
-import { ClientDueSummary, DuesResponse, LanguageCode } from "../types";
-import { formatINR, formatPayoutMeta, getTradeMeta } from "../utils/format";
+import { ClientDueSummary, DuesResponse, LanguageCode, WorkerProfile } from "../types";
+import {
+  buildLocalizedWhatsAppBill,
+  formatINR,
+  formatPayoutMeta,
+  getTradeMeta,
+  getWeekdayShorts,
+} from "../utils/format";
 import { TradeIcon } from "../utils/tradeIcons";
 
 interface DuesTabProps {
   language: LanguageCode;
   dues: DuesResponse | null;
+  workerProfile: WorkerProfile;
   activeSettlementCardId: number | null;
   onClearSettlementTrigger: () => void;
   onMarkPaid: (cardId: number, amount: number) => Promise<void>;
   onSpeak: (text: string) => void;
 }
 
-/** Deterministic crisp SVG QR-style preview matrix built from the UPI payment string */
-const UpiQrSvg: React.FC<{ value: string }> = ({ value }) => {
-  const size = 21;
-  const cells = useMemo(() => {
-    let hash = 2166136261;
-    for (let i = 0; i < value.length; i++) {
-      hash ^= value.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
-    }
-    const grid: boolean[][] = Array.from({ length: size }, () => Array(size).fill(false));
-    const drawFinder = (ox: number, oy: number) => {
-      for (let y = 0; y < 7; y++) {
-        for (let x = 0; x < 7; x++) {
-          const border = x === 0 || x === 6 || y === 0 || y === 6;
-          const inner = x >= 2 && x <= 4 && y >= 2 && y <= 4;
-          grid[oy + y][ox + x] = border || inner;
-        }
-      }
-    };
-    drawFinder(0, 0);
-    drawFinder(size - 7, 0);
-    drawFinder(0, size - 7);
+/** Genuinely scannable UPI QR Code rendered via qrcode library */
+const ScannableUpiQr: React.FC<{ value: string }> = ({ value }) => {
+  const [qrDataUrl, setQrDataUrl] = useState<string>("");
 
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const inFinder =
-          (x < 8 && y < 8) || (x >= size - 8 && y < 8) || (x < 8 && y >= size - 8);
-        if (inFinder) continue;
-        hash ^= (x * 31 + y * 17) & 0xff;
-        hash = Math.imul(hash, 16777619);
-        grid[y][x] = (hash >>> 0) % 2 === 0;
-      }
-    }
-    return grid;
+  useEffect(() => {
+    let active = true;
+    QRCode.toDataURL(value, {
+      width: 160,
+      margin: 1,
+      color: { dark: "#0E3A35", light: "#FFFFFF" },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [value]);
 
+  if (!qrDataUrl) {
+    return (
+      <div className="w-24 h-24 rounded-xl border border-[#EAE3D7] bg-white flex items-center justify-center text-[10px] text-[#78716C] shrink-0">
+        QR...
+      </div>
+    );
+  }
+
   return (
-    <svg
-      viewBox={`0 0 ${size} ${size}`}
-      className="w-28 h-28 bg-white p-2 rounded-xl border border-stone-200 shadow-sm shrink-0"
-      role="img"
-      aria-label="UPI Payment QR Code"
-    >
-      {cells.map((row, y) =>
-        row.map((filled, x) =>
-          filled ? <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill="#0F1D36" /> : null
-        )
-      )}
-    </svg>
+    <img
+      src={qrDataUrl}
+      alt="Scannable UPI Payment QR Code"
+      className="w-24 h-24 rounded-xl border border-[#EAE3D7] bg-white p-1 shadow-sm shrink-0"
+    />
   );
 };
 
 export const DuesTab: React.FC<DuesTabProps> = ({
   language,
   dues,
+  workerProfile,
   activeSettlementCardId,
   onClearSettlementTrigger,
   onMarkPaid,
@@ -90,15 +84,23 @@ export const DuesTab: React.FC<DuesTabProps> = ({
   const t = TRANSLATIONS[language];
   const [passbookOpen, setPassbookOpen] = useState(true);
   const [selectedClient, setSelectedClient] = useState<ClientDueSummary | null>(null);
+  const [waMode, setWaMode] = useState<"polite" | "detailed">("detailed");
   const [markingPaid, setMarkingPaid] = useState(false);
 
   const openModalWithSpeech = (client: ClientDueSummary) => {
     setSelectedClient(client);
-    const speech = `${client.client_name}: ${client.total_days} ${t.perDayUnit} ${formatINR(
-      client.total_earnings
-    )}, ${t.badgeParts} ${formatINR(client.total_parts)}, ${t.badgeAdvance} ${formatINR(
-      client.total_advances
-    )}. Net: ${formatINR(client.net_pending)}.`;
+    const speech =
+      language === "hi"
+        ? `${client.client_name} का हिसाब: ${client.total_days} दिन काम के ${Math.round(
+            client.total_earnings
+          )} रुपये, सामान ${Math.round(client.total_parts)} रुपये, खर्ची ${Math.round(
+            client.total_advances
+          )} रुपये घटाकर कुल ${Math.round(client.net_pending)} रुपये बाकी हैं।`
+        : `${client.client_name}: ${client.total_days} ${t.perDayUnit} ${formatINR(
+            client.total_earnings
+          )}, ${t.badgeParts} ${formatINR(client.total_parts)}, ${t.badgeAdvance} ${formatINR(
+            client.total_advances
+          )}. ${t.netPendingDueLabel}: ${formatINR(client.net_pending)}.`;
     onSpeak(speech);
   };
 
@@ -118,7 +120,11 @@ export const DuesTab: React.FC<DuesTabProps> = ({
     const lines = [
       "============================================",
       "       SHRAMVANI VERIFIED INCOME PASSBOOK   ",
+      "       Passbook ID: SV-2026-IN              ",
       "============================================",
+      `Worker            : ${workerProfile.name || "ShramVani Worker"}`,
+      `Trade             : ${workerProfile.trade || "Multi-Trade Karigar"}`,
+      `UPI ID            : ${workerProfile.upiId || "shramvani@upi"}`,
       `Period            : ${pb.month_label}`,
       `Confirmed Earnings: ${formatINR(pb.total_confirmed_earnings)}`,
       `Parts Reimbursed  : ${formatINR(pb.total_parts_reimbursed)}`,
@@ -145,24 +151,12 @@ export const DuesTab: React.FC<DuesTabProps> = ({
 
   const buildWhatsAppData = (client: ClientDueSummary) => {
     const amt = Math.max(0, Math.round(client.net_pending));
-    const upiLink = `upi://pay?pa=shramvani@upi&pn=ShramVaniWorker&am=${amt}&cu=INR`;
-    const msg = [
-      `Namaste ${client.client_name},`,
-      `ShramVani Hisaab (${client.trade}):`,
-      `• Kaam (${client.total_days} din): ${formatINR(client.total_earnings)}`,
-      `• Samaan / Parts: +${formatINR(client.total_parts)}`,
-      `• Advance / Kharchi: -${formatINR(client.total_advances)}`,
-      client.total_payments > 0 ? `• Paid: -${formatINR(client.total_payments)}` : null,
-      `*Kul Baaki (Net Due): ${formatINR(amt)}*`,
-      ``,
-      `UPI se turant pay karein:`,
-      upiLink,
-    ]
-      .filter(Boolean)
-      .join("\n");
-
+    const upiId = (workerProfile.upiId || "shramvani@upi").trim();
+    const payee = encodeURIComponent(workerProfile.name || "ShramVaniWorker");
+    const upiLink = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${payee}&am=${amt}&cu=INR`;
+    const msg = buildLocalizedWhatsAppBill(client, upiLink, waMode, language);
     const waHref = `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    return { amt, upiLink, msg, waHref };
+    return { amt, upiId, upiLink, msg, waHref };
   };
 
   const handleMarkPaidClick = async () => {
@@ -170,7 +164,9 @@ export const DuesTab: React.FC<DuesTabProps> = ({
     setMarkingPaid(true);
     try {
       await onMarkPaid(selectedClient.card_id, selectedClient.net_pending);
-      onSpeak(`${selectedClient.client_name}: ${formatINR(selectedClient.net_pending)} ${t.badgePaid}.`);
+      onSpeak(
+        `${selectedClient.client_name}: ${formatINR(selectedClient.net_pending)} ${t.badgePaid}.`
+      );
       setSelectedClient(null);
     } finally {
       setMarkingPaid(false);
@@ -178,16 +174,20 @@ export const DuesTab: React.FC<DuesTabProps> = ({
   };
 
   const pb = dues?.income_passbook;
+  const weekdays = useMemo(() => getWeekdayShorts(language), [language]);
 
   return (
-    <div className="space-y-4">
-      {/* 1. Printable Formal Statement (Hidden on Screen, Shown on A4 Print) */}
+    <div className="space-y-3.5">
+      {/* 1. Printable Formal Income Statement */}
       {pb && dues && (
         <div className="hidden print-only-sheet p-6 bg-white text-slate-900 border border-slate-300 rounded-xl">
           <div className="flex items-center justify-between border-b-2 border-slate-900 pb-3 mb-4">
             <div>
               <h1 className="text-2xl font-extrabold">ShramVani — Verified Income Statement</h1>
-              <p className="text-xs text-slate-600">Digital Work & Wage Ledger • {pb.month_label}</p>
+              <p className="text-xs text-slate-600">
+                {workerProfile.name || "ShramVani Worker"} ({workerProfile.trade || "Karigar"}) •
+                Passbook ID: SV-2026-IN • {pb.month_label}
+              </p>
             </div>
             <div className="text-right">
               <div className="text-xs font-bold uppercase text-emerald-700">Verified Record</div>
@@ -243,12 +243,10 @@ export const DuesTab: React.FC<DuesTabProps> = ({
         </div>
       )}
 
-      {/* 2. ShramVani Verified Income Passbook (Top Collapsible Metallic Hero Card) */}
+      {/* 2. Personalized Heritage Peacock-Teal & Gold Passbook */}
       {pb && (
-        <section className="rounded-2xl bg-gradient-to-br from-[#0F1D36] via-[#172E54] to-[#0E2447] text-white p-4 shadow-lg border border-white/10 relative overflow-hidden no-print">
-          {/* Decorative Corner Rings */}
-          <div className="absolute -right-8 -top-8 w-28 h-28 rounded-full border border-white/10 pointer-events-none" />
-          <div className="absolute -right-2 -top-2 w-16 h-16 rounded-full border border-amber-400/20 pointer-events-none" />
+        <section className="rounded-2xl bg-gradient-to-br from-[#0E3A35] via-[#134741] to-[#17544D] text-[#FFFDF8] p-4 shadow-lg border border-[#E2B55A]/45 relative overflow-hidden no-print">
+          <div className="absolute inset-1.5 rounded-[12px] border border-[#E2B55A]/20 pointer-events-none" />
 
           <button
             type="button"
@@ -256,7 +254,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
             className="w-full flex items-center justify-between text-left relative"
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-amber-400/20 border border-amber-300/30 flex items-center justify-center text-amber-300 shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-[#E2B55A]/20 border border-[#E2B55A]/40 flex items-center justify-center text-[#FCD34D] shrink-0">
                 <Award className="w-5 h-5" />
               </div>
               <div className="min-w-0">
@@ -267,35 +265,38 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                     {t.verifiedLabel}
                   </span>
                 </div>
-                <div className="text-[11px] text-slate-300 mt-0.5">{pb.month_label}</div>
+                <div className="text-[11px] text-[#CBE3E0] mt-0.5 truncate">
+                  {workerProfile.name ? `${workerProfile.name} • ` : ""}
+                  ID: SV-2026-IN • {pb.month_label}
+                </div>
               </div>
             </div>
             {passbookOpen ? (
-              <ChevronUp className="w-4 h-4 text-slate-300 shrink-0" />
+              <ChevronUp className="w-4 h-4 text-[#CBE3E0] shrink-0" />
             ) : (
-              <ChevronDown className="w-4 h-4 text-slate-300 shrink-0" />
+              <ChevronDown className="w-4 h-4 text-[#CBE3E0] shrink-0" />
             )}
           </button>
 
           {passbookOpen && (
-            <div className="mt-3.5 pt-3.5 border-t border-white/10 space-y-3 relative">
+            <div className="mt-3 pt-3 border-t border-[#E2B55A]/20 space-y-3 relative">
               <div className="flex items-baseline justify-between gap-2">
                 <div>
-                  <div className="text-[11px] text-slate-300">{t.amountHintEarned}</div>
+                  <div className="text-[11px] text-[#CBE3E0]">{t.amountHintEarned}</div>
                   <div className="text-3xl font-extrabold text-emerald-300 tabular-nums mt-0.5">
                     {formatINR(pb.total_confirmed_earnings)}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <div className="bg-white/10 rounded-xl px-3 py-2 text-center">
-                    <div className="text-[10px] text-slate-300">Jobs</div>
+                  <div className="bg-white/10 rounded-xl px-3 py-1.5 text-center border border-white/10">
+                    <div className="text-[10px] text-[#CBE3E0]">{t.jobsLabel}</div>
                     <div className="text-sm font-extrabold text-white tabular-nums">
                       {pb.total_verified_jobs}
                     </div>
                   </div>
-                  <div className="bg-white/10 rounded-xl px-3 py-2 text-center">
-                    <div className="text-[10px] text-slate-300">Clients</div>
-                    <div className="text-sm font-extrabold text-amber-300 tabular-nums">
+                  <div className="bg-white/10 rounded-xl px-3 py-1.5 text-center border border-white/10">
+                    <div className="text-[10px] text-[#CBE3E0]">{t.clientsLabel}</div>
+                    <div className="text-sm font-extrabold text-[#FCD34D] tabular-nums">
                       {pb.active_clients}
                     </div>
                   </div>
@@ -306,7 +307,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                 <button
                   type="button"
                   onClick={handleDownloadPassbook}
-                  className="flex-1 h-10 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                  className="flex-1 h-10 px-3 rounded-xl bg-[#E2B55A] hover:bg-[#D4A446] text-[#1C1917] font-extrabold text-xs flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{t.downloadReceipt}</span>
@@ -314,7 +315,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="h-10 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs flex items-center gap-1.5"
+                  className="h-10 px-3.5 rounded-xl bg-white/12 hover:bg-white/20 border border-white/15 text-white font-bold text-xs flex items-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>{t.printPassbook}</span>
@@ -327,11 +328,11 @@ export const DuesTab: React.FC<DuesTabProps> = ({
 
       {/* 3. Client Pending Dues List */}
       <section className="no-print">
-        <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-2.5">
+        <h2 className="text-[11px] font-extrabold uppercase tracking-wider text-[#57534E] mb-2">
           {t.pendingDuesHeading}
         </h2>
 
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {dues?.clients.map((client) => {
             const settled = client.net_pending <= 0;
             const tradeMeta = getTradeMeta(client.trade, language);
@@ -340,21 +341,20 @@ export const DuesTab: React.FC<DuesTabProps> = ({
             return (
               <div
                 key={client.card_id}
-                className="rounded-2xl bg-white border border-stone-200/90 p-4 shadow-[0_2px_10px_rgba(15,23,42,0.05)] space-y-3"
+                className="rounded-2xl bg-white border border-[#EAE3D7] p-3.5 shadow-[0_2px_8px_rgba(28,25,23,0.04)] space-y-2.5"
               >
-                {/* Top row: Trade Icon Circle + Name + Giant Pending Balance */}
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <div
-                      className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${tradeMeta.iconBg} ${tradeMeta.iconText}`}
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tradeMeta.iconBg} ${tradeMeta.iconText}`}
                     >
                       <TradeIcon iconKey={tradeMeta.iconKey} className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
-                      <div className="font-extrabold text-base text-slate-900 truncate">
+                      <div className="font-extrabold text-[15px] text-[#1C1917] truncate">
                         {client.client_name}
                       </div>
-                      <div className="text-xs text-slate-500 truncate">
+                      <div className="text-xs text-[#78716C] truncate">
                         {tradeMeta.label} • {formatINR(client.daily_rate)}/{t.perDayUnit} •{" "}
                         {payoutText}
                       </div>
@@ -365,15 +365,15 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                     <span
                       className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                         settled
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-amber-100 text-amber-900"
+                          ? "bg-[#E9F7F1] text-[#0D7A52]"
+                          : "bg-[#FEF3C7] text-[#92400E]"
                       }`}
                     >
                       {settled ? t.settledLabel : t.badgePending}
                     </span>
                     <div
-                      className={`text-2xl font-extrabold tabular-nums mt-0.5 ${
-                        settled ? "text-emerald-600" : "text-slate-900"
+                      className={`text-xl font-extrabold tabular-nums mt-0.5 ${
+                        settled ? "text-[#0D7A52]" : "text-[#1C1917]"
                       }`}
                     >
                       {formatINR(client.net_pending)}
@@ -381,40 +381,38 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                   </div>
                 </div>
 
-                {/* Middle row: 3-column mini math grid */}
-                <div className="bg-stone-50 rounded-xl p-2.5 grid grid-cols-3 text-center divide-x divide-stone-200 text-xs">
+                <div className="bg-[#F7F4EE] border border-[#EAE3D7] rounded-xl p-2 grid grid-cols-3 text-center divide-x divide-[#EAE3D7] text-xs">
                   <div className="px-1">
-                    <div className="text-[10px] font-semibold text-slate-500">
-                      {t.badgeEarned} ({client.total_days}d)
+                    <div className="text-[10px] font-semibold text-[#78716C]">
+                      {t.badgeEarned} ({client.total_days} {t.perDayUnit})
                     </div>
-                    <div className="font-extrabold text-[#047857] tabular-nums mt-0.5">
+                    <div className="font-extrabold text-[#0D7A52] tabular-nums mt-0.5">
                       +{formatINR(client.total_earnings)}
                     </div>
                   </div>
                   <div className="px-1">
-                    <div className="text-[10px] font-semibold text-slate-500">{t.badgeParts}</div>
-                    <div className="font-extrabold text-[#1D4ED8] tabular-nums mt-0.5">
+                    <div className="text-[10px] font-semibold text-[#78716C]">{t.badgeParts}</div>
+                    <div className="font-extrabold text-[#2447A8] tabular-nums mt-0.5">
                       +{formatINR(client.total_parts)}
                     </div>
                   </div>
                   <div className="px-1">
-                    <div className="text-[10px] font-semibold text-slate-500">
+                    <div className="text-[10px] font-semibold text-[#78716C]">
                       {t.badgeAdvance}
                     </div>
-                    <div className="font-extrabold text-[#BE123C] tabular-nums mt-0.5">
+                    <div className="font-extrabold text-[#B91C3C] tabular-nums mt-0.5">
                       -{formatINR(client.total_advances)}
                     </div>
                   </div>
                 </div>
 
-                {/* Bottom row: Full-width tactile action button */}
                 <button
                   type="button"
                   onClick={() => openModalWithSpeech(client)}
-                  className={`w-full h-[46px] px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors ${
+                  className={`w-full h-11 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors ${
                     settled
-                      ? "bg-stone-100 hover:bg-stone-200 text-slate-700"
-                      : "bg-slate-900 hover:bg-slate-800 text-white shadow-sm"
+                      ? "bg-[#F7F4EE] hover:bg-[#EFEAE0] text-[#44403C] border border-[#EAE3D7]"
+                      : "bg-[#0E3A35] hover:bg-[#134741] text-white shadow-sm"
                   }`}
                 >
                   <span>{t.viewBillAction}</span>
@@ -426,35 +424,35 @@ export const DuesTab: React.FC<DuesTabProps> = ({
         </div>
       </section>
 
-      {/* 4. Itemized Settlement & WhatsApp UPI Bill Bottom Sheet Modal (Inside Mobile Frame) */}
+      {/* 4. Paper-Receipt Settlement Modal with Scannable QR & Attendance Strip */}
       {selectedClient &&
         (() => {
-          const { amt, upiLink, msg, waHref } = buildWhatsAppData(selectedClient);
+          const { amt, upiId, upiLink, msg, waHref } = buildWhatsAppData(selectedClient);
           const tradeMeta = getTradeMeta(selectedClient.trade, language);
+          const filledDays = Math.min(7, Math.ceil(selectedClient.total_days));
+          const hasHalf = selectedClient.total_days % 1 >= 0.4;
 
           return (
-            <div className="absolute inset-0 z-50 bg-slate-950/65 backdrop-blur-[2px] flex items-end justify-center p-2 no-print">
-              <div className="w-full bg-white rounded-3xl shadow-2xl border border-stone-200 overflow-hidden max-h-[90%] flex flex-col animate-slideUp">
-                {/* Receipt Header */}
-                <div className="bg-gradient-to-r from-[#0F1D36] to-[#1B3158] text-white px-4 py-3.5 flex items-center justify-between gap-2 shrink-0">
+            <div className="absolute inset-0 z-50 bg-[#0D1117]/70 backdrop-blur-[2px] flex items-end justify-center p-2 no-print">
+              <div className="w-full bg-[#F7F4EE] rounded-3xl shadow-2xl border border-[#E2B55A]/40 overflow-hidden max-h-[92%] flex flex-col animate-slideUp">
+                {/* Header */}
+                <div className="bg-gradient-to-r from-[#0E3A35] to-[#134741] text-[#FFFDF8] px-4 py-3 flex items-center justify-between gap-2 shrink-0 border-b border-[#E2B55A]/30">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-extrabold text-base truncate">
                         {selectedClient.client_name}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-white/15 text-[10px] font-bold text-amber-200">
+                      <span className="px-2 py-0.5 rounded-full bg-white/15 text-[10px] font-bold text-[#FCD34D]">
                         {tradeMeta.label}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-300 mt-0.5">
-                      Itemized Settlement & UPI Bill
-                    </div>
+                    <div className="text-[11px] text-[#CBE3E0] mt-0.5">{t.receiptSubtitle}</div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => openModalWithSpeech(selectedClient)}
-                      className="px-2.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-amber-300 text-xs font-bold flex items-center gap-1"
+                      className="px-2.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-[#FCD34D] text-xs font-bold flex items-center gap-1"
                     >
                       <Volume2 className="w-3.5 h-3.5" />
                       <span>{t.listenAloud}</span>
@@ -462,7 +460,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                     <button
                       type="button"
                       onClick={() => setSelectedClient(null)}
-                      className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-slate-200"
+                      className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-[#CBE3E0]"
                       aria-label="Close modal"
                     >
                       <X className="w-4 h-4" />
@@ -470,83 +468,140 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                   </div>
                 </div>
 
-                {/* Scrollable Body */}
-                <div className="p-4 space-y-3.5 overflow-y-auto flex-1">
-                  {/* Itemized Breakdown Receipt */}
-                  <div className="rounded-2xl bg-stone-50 border border-stone-200 p-3.5 space-y-2 text-xs">
+                {/* Body */}
+                <div className="p-3.5 space-y-2.5 overflow-y-auto flex-1">
+                  {/* Mini Client Attendance Dot Strip */}
+                  <div className="rounded-xl bg-white border border-[#EAE3D7] px-3 py-2 flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-extrabold text-[#57534E] uppercase">
+                      {t.attendanceLabel}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {weekdays.map((dayName, idx) => {
+                        const isFull =
+                          idx < Math.floor(selectedClient.total_days) ||
+                          (idx < filledDays && !hasHalf);
+                        const isHalf = idx === Math.floor(selectedClient.total_days) && hasHalf;
+                        return (
+                          <div key={idx} className="flex flex-col items-center gap-0.5">
+                            <span
+                              className={`text-[10px] leading-none ${
+                                isFull
+                                  ? "text-[#0D7A52]"
+                                  : isHalf
+                                  ? "text-[#D99B26]"
+                                  : "text-[#D6D3CD]"
+                              }`}
+                            >
+                              {isFull ? "●" : isHalf ? "◐" : "○"}
+                            </span>
+                            <span className="text-[9px] font-semibold text-[#78716C]">
+                              {dayName}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Itemized Breakdown */}
+                  <div className="rounded-2xl bg-white border border-[#EAE3D7] p-3.5 space-y-2 text-xs shadow-sm">
                     <div className="flex justify-between">
-                      <span className="text-slate-600">
+                      <span className="text-[#57534E]">
                         {t.badgeEarned} ({selectedClient.total_days} {t.perDayUnit} @{" "}
                         {formatINR(selectedClient.daily_rate)})
                       </span>
-                      <span className="font-extrabold text-[#047857] tabular-nums">
+                      <span className="font-extrabold text-[#0D7A52] tabular-nums">
                         +{formatINR(selectedClient.total_earnings)}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-600">{t.badgeParts}</span>
-                      <span className="font-extrabold text-[#1D4ED8] tabular-nums">
+                      <span className="text-[#57534E]">{t.badgeParts}</span>
+                      <span className="font-extrabold text-[#2447A8] tabular-nums">
                         +{formatINR(selectedClient.total_parts)}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-600">{t.badgeAdvance}</span>
-                      <span className="font-extrabold text-[#BE123C] tabular-nums">
+                      <span className="text-[#57534E]">{t.badgeAdvance}</span>
+                      <span className="font-extrabold text-[#B91C3C] tabular-nums">
                         -{formatINR(selectedClient.total_advances)}
                       </span>
                     </div>
                     {selectedClient.total_payments > 0 && (
                       <div className="flex justify-between">
-                        <span className="text-slate-600">{t.receivedLabel}</span>
-                        <span className="font-extrabold text-teal-700 tabular-nums">
+                        <span className="text-[#57534E]">{t.receivedLabel}</span>
+                        <span className="font-extrabold text-[#0F766E] tabular-nums">
                           -{formatINR(selectedClient.total_payments)}
                         </span>
                       </div>
                     )}
-                    <div className="pt-2.5 border-t border-dashed border-stone-300 flex justify-between items-center">
-                      <span className="text-sm font-extrabold text-slate-900">
-                        {t.badgePending}
+                    <div className="pt-2 border-t-2 border-dashed border-[#DFD5C5] flex justify-between items-center">
+                      <span className="text-sm font-extrabold text-[#1C1917]">
+                        {t.netPendingDueLabel}
                       </span>
-                      <span className="text-xl font-extrabold text-slate-900 tabular-nums">
+                      <span className="text-xl font-extrabold text-[#1C1917] tabular-nums">
                         {formatINR(selectedClient.net_pending)}
                       </span>
                     </div>
                   </div>
 
-                  {/* UPI Payment QR Card */}
-                  <div className="rounded-2xl bg-white border border-slate-200 p-3 flex items-center gap-3 shadow-sm">
-                    <UpiQrSvg value={upiLink} />
+                  {/* Real Scannable UPI QR Card */}
+                  <div className="rounded-2xl bg-white border border-[#EAE3D7] p-3 flex items-center gap-3 shadow-sm">
+                    <ScannableUpiQr value={upiLink} />
                     <div className="min-w-0 flex-1 space-y-1">
-                      <span className="inline-block px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-bold">
-                        shramvani@upi
+                      <span className="inline-block px-2 py-0.5 rounded-md bg-[#EEF2FC] border border-[#C7D5F7] text-[#2447A8] text-[11px] font-bold truncate max-w-full">
+                        {upiId}
                       </span>
-                      <div className="text-xs font-bold text-slate-900">
-                        Scan & Pay {formatINR(amt)}
+                      <div className="text-xs font-extrabold text-[#1C1917]">
+                        {formatINR(amt)} UPI QR
                       </div>
-                      <p className="text-[11px] text-slate-500 leading-snug">
-                        GPay / PhonePe / Paytm / any UPI app
-                      </p>
+                      <p className="text-[11px] text-[#78716C] leading-snug">{t.qrScanHint}</p>
                     </div>
                   </div>
 
-                  {/* WhatsApp Bubble Preview */}
-                  <div className="rounded-2xl bg-[#E7FFDB] border border-[#C6F0B3] p-3">
-                    <div className="text-[10px] font-extrabold uppercase text-emerald-800 mb-1">
-                      WhatsApp Preview
+                  {/* Polite vs Detailed WhatsApp Preview */}
+                  <div className="rounded-2xl bg-[#E7FFDB] border border-[#C6F0B3] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-extrabold uppercase text-[#0D7A52]">
+                        {t.waPreviewLabel}
+                      </span>
+                      <div className="inline-flex rounded-full bg-white/80 p-0.5 border border-[#C6F0B3]">
+                        <button
+                          type="button"
+                          onClick={() => setWaMode("polite")}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors ${
+                            waMode === "polite"
+                              ? "bg-[#0D7A52] text-white"
+                              : "text-[#0D7A52]"
+                          }`}
+                        >
+                          {t.waPoliteTab}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setWaMode("detailed")}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors ${
+                            waMode === "detailed"
+                              ? "bg-[#0D7A52] text-white"
+                              : "text-[#0D7A52]"
+                          }`}
+                        >
+                          {t.waDetailedTab}
+                        </button>
+                      </div>
                     </div>
-                    <pre className="text-[11px] text-slate-800 whitespace-pre-wrap font-sans leading-relaxed max-h-28 overflow-y-auto">
+                    <pre className="text-[11px] text-[#1C1917] whitespace-pre-wrap font-sans leading-relaxed max-h-24 overflow-y-auto">
                       {msg}
                     </pre>
                   </div>
                 </div>
 
                 {/* Sticky Actions */}
-                <div className="p-3.5 border-t border-stone-200 bg-white space-y-2 shrink-0">
+                <div className="p-3 border-t border-[#EAE3D7] bg-white space-y-2 shrink-0">
                   <a
                     href={waHref}
                     target="_blank"
                     rel="noreferrer"
-                    className="w-full h-12 px-4 rounded-xl bg-[#25D366] hover:bg-[#1FB857] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm transition-colors"
+                    className="w-full h-11 px-4 rounded-xl bg-[#25D366] hover:bg-[#1FB857] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm transition-colors"
                   >
                     <MessageCircle className="w-4 h-4" />
                     <span>
@@ -560,7 +615,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                       type="button"
                       disabled={markingPaid}
                       onClick={handleMarkPaidClick}
-                      className="w-full h-12 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-stone-300 text-white font-extrabold text-sm flex items-center justify-center gap-2 transition-colors"
+                      className="w-full h-11 px-4 rounded-xl bg-[#0D7A52] hover:bg-[#096241] disabled:bg-stone-300 text-white font-extrabold text-sm flex items-center justify-center gap-2 transition-colors"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       <span>

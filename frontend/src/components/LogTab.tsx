@@ -11,6 +11,7 @@ import {
   CloudOff,
   Edit3,
   MicOff,
+  Pencil,
   PlusCircle,
   RefreshCw,
   Share2,
@@ -30,12 +31,17 @@ import {
   VoiceParseResponse,
   WorkCard,
   WorkCardCreate,
+  WorkerProfile,
 } from "../types";
 import {
+  formatDayBadge,
   formatINR,
   formatPayoutMeta,
   formatRelativeDateTime,
+  formatShortDate,
+  getGreetingByTime,
   getTradeMeta,
+  localizeLedgerNote,
 } from "../utils/format";
 import { TradeIcon } from "../utils/tradeIcons";
 
@@ -47,6 +53,9 @@ interface LogTabProps {
   pendingParse: VoiceParseResponse | null;
   offlineQueue: OfflineQueuedTranscript[];
   isOffline: boolean;
+  workerProfile: WorkerProfile;
+  onOpenProfileModal: () => void;
+  onQuickLogDay: (card: WorkCard) => void;
   onConfirm: (items: LedgerItemDraft[], workCard?: WorkCardCreate | null) => Promise<void>;
   onDismissPending: () => void;
   onSpeak: (text: string) => void;
@@ -63,6 +72,9 @@ export const LogTab: React.FC<LogTabProps> = ({
   pendingParse,
   offlineQueue,
   isOffline,
+  workerProfile,
+  onOpenProfileModal,
+  onQuickLogDay,
   onConfirm,
   onDismissPending,
   onSpeak,
@@ -78,13 +90,7 @@ export const LogTab: React.FC<LogTabProps> = ({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!pendingParse) {
-      setDraftItems([]);
-      setDraftCard(null);
-      setEditingDraft(false);
-      return;
-    }
-    if (pendingParse.status === "needs_disambiguation") {
+    if (!pendingParse || pendingParse.status === "needs_disambiguation") {
       setDraftItems([]);
       setDraftCard(null);
       setEditingDraft(false);
@@ -101,12 +107,43 @@ export const LogTab: React.FC<LogTabProps> = ({
     return map;
   }, [dues]);
 
-  const totalPendingAll = useMemo(() => {
-    if (!dues) return 0;
-    return dues.clients.reduce((sum, c) => sum + Math.max(0, c.net_pending), 0);
+  const totals = useMemo(() => {
+    if (!dues) {
+      return { pending: 0, earned: 0, parts: 0, advances: 0 };
+    }
+    return dues.clients.reduce(
+      (acc, c) => {
+        acc.pending += Math.max(0, c.net_pending);
+        acc.earned += c.total_earnings;
+        acc.parts += c.total_parts;
+        acc.advances += c.total_advances;
+        return acc;
+      },
+      { pending: 0, earned: 0, parts: 0, advances: 0 }
+    );
   }, [dues]);
 
-  const totalEarnedAll = dues?.income_passbook.total_confirmed_earnings ?? 0;
+  const handleSpeakBalance = () => {
+    const msg =
+      language === "hi"
+        ? `कुल बकाया ${Math.round(totals.pending)} रुपये लेना है। इसमें ${Math.round(
+            totals.earned
+          )} रुपये कमाई, ${Math.round(totals.parts)} रुपये सामान, और ${Math.round(
+            totals.advances
+          )} रुपये खर्ची शामिल है।`
+        : language === "en"
+        ? `Your total pending balance is ${Math.round(totals.pending)} rupees, with ${Math.round(
+            totals.earned
+          )} rupees earned, ${Math.round(totals.parts)} rupees in parts, minus ${Math.round(
+            totals.advances
+          )} rupees advance.`
+        : `Kul ${Math.round(totals.pending)} rupaye baaki lena hai. ${Math.round(
+            totals.earned
+          )} rupaye kamaai, ${Math.round(totals.parts)} rupaye samaan, aur ${Math.round(
+            totals.advances
+          )} rupaye kharchi.`;
+    onSpeak(msg);
+  };
 
   const handleSelectCandidate = (candidateCardId: number) => {
     if (!pendingParse) return;
@@ -174,9 +211,9 @@ export const LogTab: React.FC<LogTabProps> = ({
     e.stopPropagation();
     const pending = duesByCardId.get(card.id) ?? 0;
     const tradeMeta = getTradeMeta(card.trade, language);
-    const text = `Namaste ${card.client_name}, ShramVani (${tradeMeta.label}): Daily Rate ${formatINR(
+    const text = `Namaste ${card.client_name}, ShramVani (${tradeMeta.label}): ${t.rateLabel} ${formatINR(
       card.daily_rate
-    )}/${t.perDayUnit}. Current Pending: ${formatINR(pending)}.`;
+    )}/${t.perDayUnit}. ${t.netPendingDueLabel}: ${formatINR(pending)}.`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
   };
 
@@ -210,49 +247,85 @@ export const LogTab: React.FC<LogTabProps> = ({
     !isDisambiguating;
 
   return (
-    <div className="space-y-4">
-      {/* 1. Hero "Aaj ka Hisaab" Summary Card */}
-      <section className="rounded-2xl bg-gradient-to-br from-[#0F1D36] via-[#162C52] to-[#1E3A68] text-white p-4 shadow-md border border-white/10">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-slate-300 leading-relaxed">
-            {t.totalPendingLabel}
-          </span>
+    <div className="space-y-3">
+      {/* 1. Compact Heritage Teal Hero Khata Card (~102px tall) */}
+      <section className="rounded-2xl bg-gradient-to-br from-[#0E3A35] via-[#134741] to-[#17544D] border border-[#E2B55A]/30 text-[#FFFDF8] p-3.5 shadow-[0_6px_18px_rgba(14,58,53,0.22)] relative overflow-hidden">
+        <div className="absolute -right-7 -top-7 w-24 h-24 rounded-full border border-[#E2B55A]/15 pointer-events-none" />
+
+        {/* Top Row: Personalized Greeting + Profile Pencil + View Dues */}
+        <div className="flex items-center justify-between gap-2 relative">
+          <button
+            type="button"
+            onClick={onOpenProfileModal}
+            className="inline-flex items-center gap-1.5 min-w-0 text-left group"
+          >
+            <span className="text-[11px] font-semibold text-[#CBE3E0] group-hover:text-[#FCD34D] truncate transition-colors">
+              {getGreetingByTime(language, workerProfile.name)} • {formatShortDate(language)}
+            </span>
+            <Pencil className="w-2.5 h-2.5 text-[#CBE3E0]/75 group-hover:text-[#FCD34D] shrink-0" />
+          </button>
+
           <button
             type="button"
             onClick={() => onNavigateTab("dues")}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/12 hover:bg-white/20 text-[11px] font-bold text-amber-300 transition-colors"
+            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FCD34D] hover:text-amber-200 transition-colors shrink-0"
           >
             <span>{t.viewDuesLink}</span>
             <ArrowRight className="w-3 h-3" />
           </button>
         </div>
 
-        <div className="text-3xl font-extrabold tracking-tight tabular-nums text-emerald-300 mt-1">
-          {formatINR(totalPendingAll)}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 mt-3">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 text-[11px] font-semibold text-white tabular-nums">
-            <ArrowUpRight className="w-3.5 h-3.5 text-emerald-300" />
-            <span>
-              +{formatINR(totalEarnedAll)} {t.amountHintEarned}
+        {/* Middle Row: Giant Pending Total + 1-Tap Listen Readout + Jobs Count */}
+        <div className="flex items-center justify-between gap-2 mt-1.5 relative">
+          <div className="flex items-baseline gap-2 min-w-0">
+            <span className="text-[28px] leading-none font-extrabold tracking-tight tabular-nums text-[#FFFDF8]">
+              {formatINR(totals.pending)}
+            </span>
+            <span className="text-[11px] font-semibold text-[#CBE3E0] truncate">
+              {t.totalPendingLabel}
             </span>
           </div>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 text-[11px] font-semibold text-amber-200 tabular-nums">
-            <Briefcase className="w-3.5 h-3.5 text-amber-300" />
-            <span>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleSpeakBalance}
+              aria-label={t.speakBalanceBtn}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/12 hover:bg-white/20 border border-[#E2B55A]/30 text-[10px] font-bold text-[#FCD34D] transition-colors"
+            >
+              <Volume2 className="w-3 h-3" />
+              <span>{t.speakBalanceBtn}</span>
+            </button>
+            <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-bold text-[#FFFDF8] tabular-nums">
               {workCards.length} {t.activeJobsLabel}
             </span>
           </div>
+        </div>
+
+        {/* Bottom Transparent Math Strip */}
+        <div className="mt-2 pt-2 border-t border-white/10 flex items-center gap-2 text-[11px] font-medium text-[#CBE3E0] tabular-nums flex-wrap">
+          <span>
+            {t.badgeEarned} <strong className="text-emerald-300">{formatINR(totals.earned)}</strong>
+          </span>
+          <span className="text-white/30">·</span>
+          <span>
+            {t.badgeParts}{" "}
+            <strong className="text-sky-200">+{formatINR(totals.parts)}</strong>
+          </span>
+          <span className="text-white/30">·</span>
+          <span>
+            {t.badgeAdvance}{" "}
+            <strong className="text-rose-200">-{formatINR(totals.advances)}</strong>
+          </span>
         </div>
       </section>
 
       {/* 2. Offline Queue Banner */}
       {offlineQueue.length > 0 && (
-        <div className="rounded-2xl bg-amber-50 border border-amber-300 p-3.5 shadow-sm space-y-2.5 animate-slideUp">
+        <div className="rounded-2xl bg-[#FEF3C7] border border-[#F59E0B]/50 p-3 shadow-sm space-y-2 animate-slideUp">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-xs font-extrabold text-amber-900">
-              <CloudOff className="w-4 h-4 text-amber-600 shrink-0" />
+            <span className="inline-flex items-center gap-2 text-xs font-extrabold text-[#92400E]">
+              <CloudOff className="w-4 h-4 text-[#B45309] shrink-0" />
               <span>
                 {t.offlinePendingSync} ({offlineQueue.length})
               </span>
@@ -261,25 +334,23 @@ export const LogTab: React.FC<LogTabProps> = ({
               <button
                 type="button"
                 onClick={onSyncOfflineQueue}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-sm transition-colors"
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#B45309] hover:bg-[#92400E] text-white text-xs font-bold shadow-sm transition-colors"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className="w-3 h-3" />
                 <span>{t.syncNowBtn}</span>
               </button>
             )}
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {offlineQueue.map((q) => (
               <div
                 key={q.id}
-                className="bg-white rounded-xl px-3 py-2 border border-amber-200 flex items-center justify-between gap-2"
+                className="bg-white rounded-xl px-3 py-1.5 border border-[#FDE68A] flex items-center justify-between gap-2"
               >
-                <span className="text-xs text-slate-800 font-medium truncate">
+                <span className="text-xs text-[#1C1917] font-medium truncate">
                   "{q.transcript}"
                 </span>
-                <span className="shrink-0 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
-                  {q.createdAt}
-                </span>
+                <span className="shrink-0 text-[10px] font-bold text-[#92400E]">{q.createdAt}</span>
               </div>
             ))}
           </div>
@@ -288,27 +359,27 @@ export const LogTab: React.FC<LogTabProps> = ({
 
       {/* 3. Noise Retry Banner */}
       {pendingParse?.status === "noise_retry" && (
-        <div className="rounded-2xl bg-amber-50 border-2 border-amber-400 p-4 shadow-md animate-slideUp">
+        <div className="rounded-2xl bg-[#FEF3C7] border-2 border-[#F59E0B] p-3.5 shadow-md animate-slideUp">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center shrink-0">
-              <MicOff className="w-5 h-5 text-amber-700" />
+            <div className="w-9 h-9 rounded-xl bg-white/80 flex items-center justify-center shrink-0">
+              <MicOff className="w-4.5 h-4.5 text-[#B45309]" />
             </div>
             <div className="flex-1">
-              <p className="font-bold text-sm text-amber-950 leading-relaxed">
+              <p className="font-bold text-xs text-[#78350F] leading-relaxed">
                 {pendingParse.readback_text}
               </p>
-              <div className="mt-3 flex items-center gap-2">
+              <div className="mt-2.5 flex items-center gap-2">
                 <button
                   type="button"
                   onClick={onRetrySpeak}
-                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold shadow-sm"
+                  className="px-3.5 py-1.5 rounded-xl bg-[#D94E28] hover:bg-[#B83312] text-white text-xs font-bold shadow-sm"
                 >
                   {t.tryAgainSpeak}
                 </button>
                 <button
                   type="button"
                   onClick={onDismissPending}
-                  className="px-3.5 py-2 rounded-xl bg-white border border-amber-300 text-xs font-semibold text-slate-700"
+                  className="px-3 py-1.5 rounded-xl bg-white border border-[#EAE3D7] text-xs font-semibold text-[#44403C]"
                 >
                   {t.cancel}
                 </button>
@@ -320,21 +391,21 @@ export const LogTab: React.FC<LogTabProps> = ({
 
       {/* 4. Duplicate Client Disambiguation Gate */}
       {isDisambiguating && pendingParse && (
-        <div className="rounded-2xl border-2 border-amber-400 bg-amber-50/80 p-4 shadow-lg space-y-3 animate-slideUp">
+        <div className="rounded-2xl border-2 border-[#D99B26] bg-[#FFFBEB] p-3.5 shadow-lg space-y-2.5 animate-slideUp">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-200/80 text-amber-950 text-[11px] font-extrabold">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[11px] font-extrabold border border-[#F59E0B]/40">
                 <Users className="w-3.5 h-3.5" />
                 {t.disambiguateTitle}
               </span>
-              <p className="text-sm font-bold text-slate-900 mt-1.5 leading-relaxed">
+              <p className="text-xs font-bold text-[#1C1917] mt-1.5 leading-relaxed">
                 {pendingParse.readback_text}
               </p>
             </div>
             <button
               type="button"
               onClick={() => onSpeak(pendingParse.readback_text)}
-              className="w-9 h-9 rounded-full bg-white border border-amber-300 hover:bg-amber-100 text-amber-800 flex items-center justify-center shrink-0"
+              className="w-8 h-8 rounded-full bg-white border border-[#F59E0B]/40 text-[#B45309] flex items-center justify-center shrink-0"
               aria-label={t.listenAloud}
             >
               <Volume2 className="w-4 h-4" />
@@ -343,42 +414,34 @@ export const LogTab: React.FC<LogTabProps> = ({
 
           <div className="space-y-2">
             {pendingParse.candidates.map((cand) => {
-              const isSelected = draftItems.some((i) => i.card_id === cand.card_id);
               const tradeMeta = getTradeMeta(cand.trade, language);
               return (
                 <button
                   key={cand.card_id}
                   type="button"
                   onClick={() => handleSelectCandidate(cand.card_id)}
-                  className={`w-full min-h-[64px] text-left p-3 rounded-2xl border-2 transition-all flex items-center justify-between gap-2 bg-white shadow-sm ${
-                    isSelected
-                      ? "border-emerald-500 ring-2 ring-emerald-200"
-                      : "border-stone-200 hover:border-orange-400"
-                  }`}
+                  className="w-full min-h-[58px] text-left p-2.5 rounded-xl border border-[#EAE3D7] hover:border-[#D94E28] bg-white shadow-sm flex items-center justify-between gap-2 transition-colors"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tradeMeta.iconBg} ${tradeMeta.iconText}`}
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${tradeMeta.iconBg} ${tradeMeta.iconText}`}
                     >
-                      <TradeIcon iconKey={tradeMeta.iconKey} className="w-5 h-5" />
+                      <TradeIcon iconKey={tradeMeta.iconKey} className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
-                      <div className="font-bold text-sm text-slate-900 truncate">
+                      <div className="font-bold text-sm text-[#1C1917] truncate">
                         {cand.client_name}
                       </div>
-                      <div className="text-xs text-slate-500 tabular-nums">
+                      <div className="text-[11px] text-[#78716C] tabular-nums">
                         {tradeMeta.label} • {formatINR(cand.daily_rate)}/{t.perDayUnit}
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <div className="text-right">
-                      <div className="text-[10px] font-semibold text-slate-400">Net</div>
-                      <div className="text-sm font-extrabold text-indigo-700 tabular-nums">
-                        +{formatINR(cand.net_balance_preview)}
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400" />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-sm font-extrabold text-[#0D7A52] tabular-nums">
+                      +{formatINR(cand.net_balance_preview)}
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-[#78716C]" />
                   </div>
                 </button>
               );
@@ -388,7 +451,7 @@ export const LogTab: React.FC<LogTabProps> = ({
             <button
               type="button"
               onClick={onDismissPending}
-              className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2 py-1"
+              className="text-xs font-semibold text-[#78716C] hover:text-[#1C1917] px-2 py-0.5"
             >
               {t.cancel}
             </button>
@@ -396,126 +459,139 @@ export const LogTab: React.FC<LogTabProps> = ({
         </div>
       )}
 
-      {/* 5. Mandatory Confirmation Gate */}
-      {(showConfirmationGate ||
-        (pendingParse?.status === "needs_disambiguation" && draftItems.length > 0)) && (
-        <div className="rounded-2xl bg-white border-2 border-slate-900/10 shadow-xl overflow-hidden animate-slideUp">
-          <div className="h-1.5 bg-gradient-to-r from-orange-500 via-amber-500 to-emerald-500" />
+      {/* 5. Mandatory Confirmation Gate (with Visual Self-Correction Diff Pill!) */}
+      {showConfirmationGate && (
+        <div className="rounded-2xl bg-white border border-[#E2B55A] shadow-xl overflow-hidden animate-slideUp">
+          <div className="h-1 bg-gradient-to-r from-[#D94E28] via-[#D99B26] to-[#0D7A52]" />
 
-          <div className="p-4 space-y-3.5">
-            {/* Header */}
+          <div className="p-3.5 space-y-2.5">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E9F7F1] text-[#0D7A52] text-[11px] font-extrabold border border-[#B7E4D1]">
                     <Check className="w-3 h-3" />
                     {t.pleaseConfirmTitle}
                   </span>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-stone-100 text-slate-600 text-[10px] font-bold">
-                    🎙️ {t.sayYesHint}
+                  <span className="px-2 py-0.5 rounded-full bg-[#F7F4EE] border border-[#EAE3D7] text-[#57534E] text-[10px] font-bold">
+                    {t.sayYesHint}
                   </span>
+                  {pendingParse?.corrections &&
+                    pendingParse.corrections.map((corr, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF3C7] border border-[#F59E0B]/40 text-[#92400E] text-[10px] font-extrabold tabular-nums"
+                      >
+                        <span className="line-through opacity-65">
+                          {formatINR(corr.original)}
+                        </span>
+                        <span>→</span>
+                        <span>{formatINR(corr.corrected)}</span>
+                        <span>• {t.correctionAppliedLabel}</span>
+                      </span>
+                    ))}
                 </div>
-                <p className="text-xs font-medium text-slate-600 mt-1.5 leading-relaxed">
+                <p className="text-xs font-medium text-[#44403C] mt-1.5 leading-relaxed">
                   {pendingParse?.readback_text}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => pendingParse && onSpeak(pendingParse.readback_text)}
-                className="w-9 h-9 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0"
+                className="w-8 h-8 rounded-full bg-[#E9F7F1] hover:bg-[#D1EFE3] text-[#0D7A52] flex items-center justify-center shrink-0"
                 aria-label={t.listenAloud}
               >
                 <Volume2 className="w-4 h-4" />
               </button>
             </div>
 
-            {/* New Work Card Draft Preview */}
-            {draftCard && (() => {
-              const tradeMeta = getTradeMeta(draftCard.trade, language);
-              return (
-                <div className="rounded-2xl bg-stone-50 border border-stone-200 p-3.5 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+            {draftCard &&
+              (() => {
+                const tradeMeta = getTradeMeta(draftCard.trade, language);
+                return (
+                  <div className="rounded-xl bg-[#F7F4EE] border border-[#EAE3D7] p-3 space-y-2.5">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tradeMeta.iconBg} ${tradeMeta.iconText}`}
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${tradeMeta.iconBg} ${tradeMeta.iconText}`}
                       >
-                        <TradeIcon iconKey={tradeMeta.iconKey} className="w-5 h-5" />
+                        <TradeIcon iconKey={tradeMeta.iconKey} className="w-4.5 h-4.5" />
                       </div>
                       <div className="min-w-0">
-                        <div className="font-extrabold text-base text-slate-900 flex items-center gap-1.5 truncate">
-                          <PlusCircle className="w-4 h-4 text-orange-500 shrink-0" />
+                        <div className="font-extrabold text-sm text-[#1C1917] flex items-center gap-1.5 truncate">
+                          <PlusCircle className="w-3.5 h-3.5 text-[#D94E28] shrink-0" />
                           <span className="truncate">{draftCard.client_name}</span>
                         </div>
-                        <span className="text-xs font-semibold text-slate-600">
+                        <span className="text-[11px] font-semibold text-[#57534E]">
                           {tradeMeta.label}
                         </span>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div
-                      className={`p-2.5 rounded-xl border ${
-                        pendingParse?.uncertain_field === "amount"
-                          ? "bg-amber-50 border-amber-400 ring-2 ring-amber-300"
-                          : "bg-white border-stone-200"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between text-[10px] font-semibold text-slate-500">
-                        <span>Rate / {t.perDayUnit}</span>
-                        {pendingParse?.uncertain_field === "amount" && (
-                          <span className="text-amber-700 font-bold">{t.tapToFixLabel}</span>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div
+                        className={`p-2 rounded-xl border ${
+                          pendingParse?.uncertain_field === "amount"
+                            ? "bg-[#FEF3C7] border-[#F59E0B] ring-2 ring-[#FDE68A]"
+                            : "bg-white border-[#EAE3D7]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-[10px] font-semibold text-[#78716C]">
+                          <span>
+                            {t.rateLabel} / {t.perDayUnit}
+                          </span>
+                          {pendingParse?.uncertain_field === "amount" && (
+                            <span className="text-[#B45309] font-bold">{t.tapToFixLabel}</span>
+                          )}
+                        </div>
+                        {editingDraft || pendingParse?.uncertain_field === "amount" ? (
+                          <input
+                            type="number"
+                            value={draftCard.daily_rate}
+                            onChange={(e) =>
+                              setDraftCard({
+                                ...draftCard,
+                                daily_rate: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="w-full font-extrabold text-sm text-[#1C1917] bg-transparent focus:outline-none mt-0.5 tabular-nums"
+                          />
+                        ) : (
+                          <div className="font-extrabold text-[#1C1917] text-sm tabular-nums mt-0.5">
+                            {formatINR(draftCard.daily_rate)} / {t.perDayUnit}
+                          </div>
                         )}
                       </div>
-                      {editingDraft || pendingParse?.uncertain_field === "amount" ? (
-                        <input
-                          type="number"
-                          value={draftCard.daily_rate}
-                          onChange={(e) =>
-                            setDraftCard({
-                              ...draftCard,
-                              daily_rate: Number(e.target.value) || 0,
-                            })
-                          }
-                          className="w-full font-extrabold text-sm text-slate-900 bg-transparent focus:outline-none mt-0.5 tabular-nums"
-                        />
-                      ) : (
-                        <div className="font-extrabold text-slate-900 text-sm tabular-nums mt-0.5">
-                          {formatINR(draftCard.daily_rate)} / {t.perDayUnit}
-                        </div>
-                      )}
-                    </div>
 
-                    <div className="p-2.5 rounded-xl bg-white border border-stone-200">
-                      <div className="text-slate-500 text-[10px] font-semibold">Payout</div>
-                      <div className="font-bold text-slate-800 truncate mt-0.5">
-                        {formatPayoutMeta(draftCard.payout_cycle, draftCard.leave_rule, language)}
+                      <div className="p-2 rounded-xl bg-white border border-[#EAE3D7]">
+                        <div className="text-[#78716C] text-[10px] font-semibold">
+                          {t.payoutLabel}
+                        </div>
+                        <div className="font-bold text-[#1C1917] truncate mt-0.5">
+                          {formatPayoutMeta(draftCard.payout_cycle, draftCard.leave_rule, language)}
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              );
-            })()}
+                );
+              })()}
 
-            {/* Daily Log Items Draft */}
             {draftItems.length > 0 && (
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {pendingParse?.uncertain_field === "client" && (
-                  <div className="p-3 rounded-xl bg-amber-50 border-2 border-amber-400 ring-2 ring-amber-200">
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-[11px] font-extrabold text-amber-900">
+                  <div className="p-2.5 rounded-xl bg-[#FEF3C7] border-2 border-[#F59E0B]">
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-extrabold text-[#92400E]">
                         {t.disambiguateTitle}
                       </label>
-                      <span className="px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded-full bg-white text-[#B45309] text-[10px] font-bold">
                         {t.tapToFixLabel}
                       </span>
                     </div>
                     <select
                       value={draftItems[0]?.card_id || ""}
                       onChange={(e) => handleSingleSlotClientChange(e.target.value)}
-                      className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm font-bold text-slate-900"
+                      className="w-full rounded-xl border border-[#F59E0B]/50 bg-white px-2.5 py-1.5 text-sm font-bold text-[#1C1917]"
                     >
-                      <option value="">-- Select Work Card --</option>
+                      <option value="">{t.selectWorkCardOption}</option>
                       {workCards.map((wc) => (
                         <option key={wc.id} value={wc.id}>
                           {wc.client_name} ({getTradeMeta(wc.trade, language).label} •{" "}
@@ -533,10 +609,10 @@ export const LogTab: React.FC<LogTabProps> = ({
                   const isAdvance = item.entry_type === "advance";
 
                   const rowCls = isEarning
-                    ? "bg-[#ECFDF5] border-emerald-200 text-[#047857]"
+                    ? "bg-[#E9F7F1] border-[#B7E4D1] text-[#0D7A52]"
                     : isAdvance
-                    ? "bg-[#FFF1F2] border-rose-200 text-[#BE123C]"
-                    : "bg-[#EFF6FF] border-blue-200 text-[#1D4ED8]";
+                    ? "bg-[#FDF0F2] border-[#F6C3CE] text-[#B91C3C]"
+                    : "bg-[#EEF2FC] border-[#C7D5F7] text-[#2447A8]";
 
                   const sign = isAdvance ? "-" : "+";
                   const badgeLabel = isEarning
@@ -548,7 +624,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                   return (
                     <div
                       key={idx}
-                      className={`rounded-xl border p-3 flex items-center justify-between gap-2 ${rowCls}`}
+                      className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 ${rowCls}`}
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
@@ -562,24 +638,24 @@ export const LogTab: React.FC<LogTabProps> = ({
                             )}
                             {badgeLabel}
                           </span>
-                          <span className="text-xs font-bold text-slate-900 truncate">
-                            {item.client_name || "Unassigned"}
+                          <span className="text-xs font-bold text-[#1C1917] truncate">
+                            {item.client_name || "—"}
                           </span>
                         </div>
-                        <div className="text-xs opacity-90 truncate mt-1 font-medium">
-                          {item.note}
+                        <div className="text-xs opacity-90 truncate mt-0.5 font-medium">
+                          {localizeLedgerNote(item.note, language)}
                         </div>
                       </div>
 
                       <div
-                        className={`shrink-0 rounded-xl px-2.5 py-1.5 ${
+                        className={`shrink-0 rounded-xl px-2.5 py-1 ${
                           isAmtUncertain
-                            ? "bg-amber-100 border-2 border-amber-500 ring-2 ring-amber-300"
+                            ? "bg-[#FEF3C7] border-2 border-[#F59E0B] ring-2 ring-[#FDE68A]"
                             : "bg-white/90 shadow-sm"
                         }`}
                       >
                         {isAmtUncertain && (
-                          <div className="text-[9px] font-extrabold text-amber-800 text-right">
+                          <div className="text-[9px] font-extrabold text-[#B45309] text-right">
                             {t.tapToFixLabel}
                           </div>
                         )}
@@ -594,7 +670,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                             />
                           </div>
                         ) : (
-                          <span className="text-base font-extrabold tabular-nums">
+                          <span className="text-sm font-extrabold tabular-nums">
                             {sign}
                             {formatINR(item.amount)}
                           </span>
@@ -604,17 +680,16 @@ export const LogTab: React.FC<LogTabProps> = ({
                   );
                 })}
 
-                <div className="rounded-xl bg-stone-100 px-3.5 py-2.5 flex items-center justify-between text-xs font-bold text-slate-700">
-                  <span>Net Hisaab</span>
-                  <span className="text-base font-extrabold text-slate-900 tabular-nums">
+                <div className="rounded-xl bg-[#F7F4EE] border border-[#EAE3D7] px-3 py-2 flex items-center justify-between text-xs font-bold text-[#44403C]">
+                  <span>{t.netPendingDueLabel}</span>
+                  <span className="text-base font-extrabold text-[#1C1917] tabular-nums">
                     {formatINR(computeDraftNet(draftItems))}
                   </span>
                 </div>
               </div>
             )}
 
-            {/* Action Footer */}
-            <div className="flex items-center gap-2 pt-1">
+            <div className="flex items-center gap-2 pt-0.5">
               <button
                 type="button"
                 disabled={
@@ -622,16 +697,16 @@ export const LogTab: React.FC<LogTabProps> = ({
                   (draftItems.length > 0 && draftItems.some((it) => !it.card_id))
                 }
                 onClick={handleConfirmClick}
-                className="flex-1 min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-300 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md transition-colors"
+                className="flex-1 h-[52px] px-4 rounded-xl bg-[#0D7A52] hover:bg-[#096241] disabled:bg-stone-300 text-white font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-sm transition-colors"
               >
-                <CheckCircle2 className="w-5 h-5" />
+                <CheckCircle2 className="w-4.5 h-4.5" />
                 <span>{t.confirmSaveBtn}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setEditingDraft((e) => !e)}
-                className="min-h-[52px] px-3.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-800 font-bold text-xs flex items-center gap-1"
+                className="h-[52px] px-3 rounded-xl bg-[#F7F4EE] hover:bg-[#EFEAE0] border border-[#EAE3D7] text-[#44403C] font-bold text-xs flex items-center gap-1"
               >
                 <Edit3 className="w-3.5 h-3.5" />
                 <span>{t.edit}</span>
@@ -640,7 +715,7 @@ export const LogTab: React.FC<LogTabProps> = ({
               <button
                 type="button"
                 onClick={onDismissPending}
-                className="min-h-[52px] px-3.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center gap-1"
+                className="h-[52px] px-3 rounded-xl bg-[#FDF0F2] hover:bg-[#FADBE0] border border-[#F6C3CE] text-[#B91C3C] font-bold text-xs flex items-center gap-1"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>{t.cancel}</span>
@@ -650,25 +725,26 @@ export const LogTab: React.FC<LogTabProps> = ({
         </div>
       )}
 
-      {/* 6. Active Work Cards Carousel */}
+      {/* 6. Compact Horizontal Work Cards (~86px tall with 1-tap +1 Day quick-log) */}
       <section>
-        <div className="flex items-center justify-between mb-2.5">
-          <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-            <Briefcase className="w-3.5 h-3.5 text-orange-600" />
+        <div className="flex items-center justify-between mb-1.5">
+          <h2 className="text-[11px] font-extrabold uppercase tracking-wider text-[#57534E] flex items-center gap-1.5">
+            <Briefcase className="w-3.5 h-3.5 text-[#D94E28]" />
             <span>{t.workCardsHeading}</span>
           </h2>
           {selectedFilterCardId !== null && (
             <button
               type="button"
               onClick={() => setSelectedFilterCardId(null)}
-              className="px-2.5 py-0.5 rounded-full bg-orange-100 text-orange-700 text-[11px] font-bold"
+              className="px-2.5 py-0.5 rounded-full bg-[#FCECE6] text-[#B83312] text-[11px] font-bold flex items-center gap-1"
             >
-              {t.allFilterLabel}
+              <span>{t.allFilterLabel}</span>
+              <X className="w-3 h-3" />
             </button>
           )}
         </div>
 
-        <div className="flex overflow-x-auto gap-3 pb-1.5 snap-x no-scrollbar">
+        <div className="flex overflow-x-auto gap-2.5 pb-1 snap-x no-scrollbar">
           {workCards.map((card) => {
             const active = selectedFilterCardId === card.id;
             const tradeMeta = getTradeMeta(card.trade, language);
@@ -687,57 +763,64 @@ export const LogTab: React.FC<LogTabProps> = ({
                     setSelectedFilterCardId(active ? null : card.id);
                   }
                 }}
-                className={`min-w-[192px] max-w-[204px] shrink-0 snap-start text-left rounded-2xl p-3.5 border transition-all cursor-pointer shadow-[0_2px_10px_rgba(15,23,42,0.05)] ${
+                className={`min-w-[214px] max-w-[228px] h-[86px] shrink-0 snap-start rounded-2xl px-3 py-2 border transition-all cursor-pointer flex flex-col justify-between shadow-[0_2px_8px_rgba(28,25,23,0.04)] ${
                   active
-                    ? "bg-orange-50/60 border-orange-500 ring-2 ring-orange-200"
-                    : "bg-white border-stone-200/90 hover:border-orange-300"
+                    ? "bg-[#FFF9F5] border-[#D94E28] ring-2 ring-[#D94E28]/20"
+                    : "bg-white border-[#EAE3D7] hover:border-[#D94E28]/50"
                 }`}
               >
-                {/* Top row: Distinct Trade Icon Badge + Pending or Active Check */}
-                <div className="flex items-center justify-between gap-2 mb-2.5">
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${tradeMeta.iconBg} ${tradeMeta.iconText}`}
-                  >
-                    <TradeIcon iconKey={tradeMeta.iconKey} className="w-4.5 h-4.5" />
+                {/* Row 1: Medallion + Client Name + Pending Pill */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${tradeMeta.iconBg} ${tradeMeta.iconText}`}
+                    >
+                      <TradeIcon iconKey={tradeMeta.iconKey} className="w-3.5 h-3.5" />
+                    </div>
+                    <span className="font-bold text-[13px] text-[#1C1917] truncate">
+                      {card.client_name}
+                    </span>
                   </div>
-                  <div className="flex items-center gap-1">
-                    {pendingAmt > 0 && (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold tabular-nums">
-                        {formatINR(pendingAmt)}
-                      </span>
-                    )}
-                    {active && <CheckCircle2 className="w-4 h-4 text-orange-600 shrink-0" />}
+                  {pendingAmt > 0 ? (
+                    <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10px] font-extrabold tabular-nums shrink-0">
+                      {formatINR(pendingAmt)}
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full bg-[#E9F7F1] text-[#0D7A52] text-[10px] font-bold shrink-0">
+                      {t.clearShort}
+                    </span>
+                  )}
+                </div>
+
+                {/* Row 2: Rate & Trade + +1 Day Quick-Log + WhatsApp Share */}
+                <div className="flex items-center justify-between gap-1">
+                  <div className="min-w-0 text-[10.5px] truncate">
+                    <span className="font-extrabold text-[#1C1917] tabular-nums">
+                      {formatINR(card.daily_rate)}/{t.perDayUnit}
+                    </span>
+                    <span className="text-[#78716C]"> • {payoutText.split(" • ")[0]}</span>
                   </div>
-                </div>
 
-                {/* Client Name */}
-                <div className="font-bold text-[15px] text-slate-900 truncate leading-snug">
-                  {card.client_name}
-                </div>
-
-                {/* Rate Pill + Localized Trade */}
-                <div className="flex items-center gap-1.5 mt-1.5">
-                  <span className="px-2 py-0.5 rounded-lg bg-stone-100 text-slate-900 text-xs font-extrabold tabular-nums">
-                    {formatINR(card.daily_rate)}/{t.perDayUnit}
-                  </span>
-                  <span className="text-[11px] font-semibold text-slate-500 truncate">
-                    {tradeMeta.label}
-                  </span>
-                </div>
-
-                {/* Bottom Footer: Clean Payout Cycle + 1-tap WhatsApp Share */}
-                <div className="mt-2.5 pt-2 border-t border-stone-100 flex items-center justify-between gap-1.5">
-                  <span className="text-[11px] font-medium text-slate-500 truncate">
-                    {payoutText}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`Share ${card.client_name} on WhatsApp`}
-                    onClick={(e) => handleShareCardSummary(e, card)}
-                    className="w-7 h-7 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 transition-colors"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onQuickLogDay(card);
+                      }}
+                      className="px-2 py-0.5 rounded-full bg-[#E9F7F1] hover:bg-[#D1EFE3] border border-[#B7E4D1] text-[#0D7A52] text-[10px] font-extrabold transition-colors"
+                    >
+                      {t.quickDayBtn}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Share ${card.client_name} on WhatsApp`}
+                      onClick={(e) => handleShareCardSummary(e, card)}
+                      className="w-6 h-6 rounded-full bg-[#F7F4EE] hover:bg-[#E9F7F1] text-[#0D7A52] flex items-center justify-center shrink-0 transition-colors"
+                    >
+                      <Share2 className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -745,125 +828,132 @@ export const LogTab: React.FC<LogTabProps> = ({
         </div>
       </section>
 
-      {/* 7. Chronological Ledger Feed (Grouped by Relative Date) */}
+      {/* 7. Unified Ledger Sheet (Khatabook/GPay-style grouped hairline list) */}
       <section>
-        <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-2.5">
+        <h2 className="text-[11px] font-extrabold uppercase tracking-wider text-[#57534E] mb-1.5">
           {t.recentLogsHeading}
         </h2>
 
-        <div className="space-y-4">
+        <div className="space-y-3">
           {groupedEntries.map((group) => (
-            <div key={group.dateGroup} className="space-y-2">
-              <div className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wide px-1">
+            <div key={group.dateGroup} className="space-y-1">
+              <div className="text-[10px] font-extrabold text-[#78716C] uppercase tracking-wider px-1">
                 {group.dateGroup}
               </div>
 
-              {group.items.map(({ entry, timeLabel }) => {
-                const isEarning = entry.entry_type === "earning";
-                const isAdvance = entry.entry_type === "advance";
-                const isParts = entry.entry_type === "parts";
+              <div className="bg-white rounded-2xl border border-[#EAE3D7] shadow-[0_2px_8px_rgba(28,25,23,0.04)] divide-y divide-[#EAE3D7] overflow-hidden">
+                {group.items.map(({ entry, timeLabel }) => {
+                  const isEarning = entry.entry_type === "earning";
+                  const isAdvance = entry.entry_type === "advance";
+                  const isParts = entry.entry_type === "parts";
 
-                const leftStrip = isEarning
-                  ? "bg-emerald-500"
-                  : isAdvance
-                  ? "bg-rose-500"
-                  : isParts
-                  ? "bg-blue-500"
-                  : "bg-teal-600";
+                  const leftStrip = isEarning
+                    ? "bg-[#0D7A52]"
+                    : isAdvance
+                    ? "bg-[#B91C3C]"
+                    : isParts
+                    ? "bg-[#2447A8]"
+                    : "bg-[#0F766E]";
 
-                const pillCls = isEarning
-                  ? "bg-[#ECFDF5] text-[#047857]"
-                  : isAdvance
-                  ? "bg-[#FFF1F2] text-[#BE123C]"
-                  : isParts
-                  ? "bg-[#EFF6FF] text-[#1D4ED8]"
-                  : "bg-teal-50 text-teal-800";
+                  const pillCls = isEarning
+                    ? "bg-[#E9F7F1] text-[#0D7A52]"
+                    : isAdvance
+                    ? "bg-[#FDF0F2] text-[#B91C3C]"
+                    : isParts
+                    ? "bg-[#EEF2FC] text-[#2447A8]"
+                    : "bg-[#EAF8F6] text-[#0F766E]";
 
-                const amountCls = isEarning
-                  ? "text-[#047857]"
-                  : isAdvance
-                  ? "text-[#BE123C]"
-                  : isParts
-                  ? "text-[#1D4ED8]"
-                  : "text-teal-700";
+                  const amountCls = isEarning
+                    ? "text-[#0D7A52]"
+                    : isAdvance
+                    ? "text-[#B91C3C]"
+                    : isParts
+                    ? "text-[#2447A8]"
+                    : "text-[#0F766E]";
 
-                const sign = isAdvance || entry.entry_type === "payment" ? "-" : "+";
-                const badgeLabel = isEarning
-                  ? t.badgeEarned
-                  : isAdvance
-                  ? t.badgeAdvance
-                  : isParts
-                  ? t.badgeParts
-                  : t.badgePaid;
+                  const sign = isAdvance || entry.entry_type === "payment" ? "-" : "+";
+                  const badgeLabel = isEarning
+                    ? t.badgeEarned
+                    : isAdvance
+                    ? t.badgeAdvance
+                    : isParts
+                    ? t.badgeParts
+                    : t.badgePaid;
 
-                const microHint = isEarning
-                  ? t.amountHintEarned
-                  : isAdvance
-                  ? t.amountHintAdvance
-                  : isParts
-                  ? t.amountHintParts
-                  : t.amountHintPaid;
+                  const microHint = isEarning
+                    ? t.amountHintEarned
+                    : isAdvance
+                    ? t.amountHintAdvance
+                    : isParts
+                    ? t.amountHintParts
+                    : t.amountHintPaid;
 
-                return (
-                  <div
-                    key={entry.id}
-                    className="bg-white rounded-2xl border border-stone-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden flex items-stretch"
-                  >
-                    <div className={`w-[5px] shrink-0 ${leftStrip}`} />
+                  const dayBadge = isEarning ? formatDayBadge(entry.days, language) : null;
 
-                    <div className="p-3.5 flex-1 flex items-center justify-between gap-3 min-w-0">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${pillCls}`}
-                          >
-                            {isEarning ? (
-                              <ArrowUpRight className="w-3 h-3" />
-                            ) : isAdvance ? (
-                              <ArrowDownLeft className="w-3 h-3" />
-                            ) : isParts ? (
-                              <Wrench className="w-3 h-3" />
-                            ) : (
-                              <CheckCircle2 className="w-3 h-3" />
+                  return (
+                    <div key={entry.id} className="flex items-stretch">
+                      <div className={`w-1 shrink-0 ${leftStrip}`} />
+
+                      <div className="px-3 py-2.5 flex-1 flex items-center justify-between gap-2.5 min-w-0">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${pillCls}`}
+                            >
+                              {isEarning ? (
+                                <ArrowUpRight className="w-3 h-3" />
+                              ) : isAdvance ? (
+                                <ArrowDownLeft className="w-3 h-3" />
+                              ) : isParts ? (
+                                <Wrench className="w-3 h-3" />
+                              ) : (
+                                <CheckCircle2 className="w-3 h-3" />
+                              )}
+                              {badgeLabel}
+                            </span>
+                            <span className="font-bold text-[13px] text-[#1C1917] truncate">
+                              {entry.client_name}
+                            </span>
+                            {dayBadge && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-[#F7F4EE] border border-[#EAE3D7] text-[9.5px] font-bold text-[#57534E]">
+                                {dayBadge}
+                              </span>
                             )}
-                            {badgeLabel}
-                          </span>
-                          <span className="font-bold text-sm text-slate-900 truncate">
-                            {entry.client_name}
-                          </span>
-                        </div>
-
-                        <div className="text-xs text-slate-600 mt-1 truncate leading-relaxed">
-                          {entry.note}
-                        </div>
-
-                        {timeLabel && (
-                          <div className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 mt-1">
-                            <Clock className="w-3 h-3" />
-                            <span>{timeLabel}</span>
                           </div>
-                        )}
-                      </div>
 
-                      <div className="text-right shrink-0">
-                        <div className={`text-lg font-extrabold tabular-nums ${amountCls}`}>
-                          {sign}
-                          {formatINR(entry.amount)}
+                          <div className="flex items-center gap-2 mt-1 min-w-0">
+                            <span className="text-xs text-[#57534E] truncate leading-snug">
+                              {localizeLedgerNote(entry.note, language)}
+                            </span>
+                            {timeLabel && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#A8A29E] shrink-0">
+                                <Clock className="w-2.5 h-2.5" />
+                                {timeLabel}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <div className="text-[10px] font-semibold text-slate-400">
-                          {microHint}
+
+                        <div className="text-right shrink-0 leading-tight">
+                          <div className={`text-[15px] font-extrabold tabular-nums ${amountCls}`}>
+                            {sign}
+                            {formatINR(entry.amount)}
+                          </div>
+                          <div className="text-[10px] font-semibold text-[#78716C] mt-0.5">
+                            {microHint}
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           ))}
 
           {filteredEntries.length === 0 && (
-            <div className="text-center py-8 text-xs text-slate-500 bg-white rounded-2xl border border-dashed border-stone-300">
-              No entries yet. Tap the mic below to log today's work!
+            <div className="text-center py-6 text-xs text-[#78716C] bg-white rounded-2xl border border-dashed border-[#DFD5C5]">
+              {t.noEntriesMsg}
             </div>
           )}
         </div>

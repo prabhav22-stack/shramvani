@@ -9,6 +9,15 @@
       "Noto Sans Telugu", system-ui, -apple-system, sans-serif;
     -webkit-tap-highlight-color: transparent;
   }
+
+  /* Completely hide ugly native Windows/desktop scrollbars inside all containers */
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  *::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 @layer utilities {
@@ -22,6 +31,10 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+  .paper-grain {
+    background-image: radial-gradient(#1c1917 0.75px, transparent 0.75px);
+    background-size: 14px 14px;
+  }
 }
 
 @media print {
@@ -31,7 +44,7 @@
   }
   body {
     background: #ffffff !important;
-    color: #0f172a !important;
+    color: #1c1917 !important;
   }
   .no-print {
     display: none !important;

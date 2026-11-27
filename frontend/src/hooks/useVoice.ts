@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getLanguageMeta } from "../i18n/translations";
 import { LanguageCode } from "../types";
+import { playMicStart, playMicStop } from "../utils/earcons";
+import { initVoicesCache, SpeakSessionHandle, speakSmart } from "../utils/speech";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -45,6 +47,8 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 interface UseVoiceOptions {
   language: LanguageCode;
   silenceTimeoutMs?: number;
+  muted?: boolean;
+  offline?: boolean;
   onTranscriptFinal: (transcript: string) => void;
   onSpeechError?: (message: string) => void;
 }
@@ -52,150 +56,210 @@ interface UseVoiceOptions {
 export function useVoice({
   language,
   silenceTimeoutMs = 3000,
+  muted = false,
+  offline = false,
   onTranscriptFinal,
   onSpeechError,
 }: UseVoiceOptions) {
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [interimText, setInterimText] = useState("");
+  const [lastSpokenText, setLastSpokenText] = useState("");
+  const [silenceRemainingMs, setSilenceRemainingMs] = useState(silenceTimeoutMs);
+
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const silenceTimerRef = useRef<number | null>(null);
+  const countdownIntervalRef = useRef<number | null>(null);
+  const startDelayRef = useRef<number | null>(null);
   const transcriptBufferRef = useRef<string>("");
-  const deliveredRef = useRef<boolean>(false);
+  const hasSubmittedRef = useRef<boolean>(false);
+  const speakSessionRef = useRef<SpeakSessionHandle | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
 
   const isSttSupported = typeof window !== "undefined" && getSpeechRecognitionCtor() !== null;
-  const isTtsSupported = typeof window !== "undefined" && "speechSynthesis" in window;
+  const isTtsSupported = typeof window !== "undefined";
 
-  const clearSilenceTimer = useCallback(() => {
+  useEffect(() => {
+    initVoicesCache();
+    if (typeof window !== "undefined" && !audioElRef.current) {
+      audioElRef.current = new Audio();
+    }
+  }, []);
+
+  const clearTimers = useCallback(() => {
     if (silenceTimerRef.current !== null) {
       window.clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
     }
+    if (countdownIntervalRef.current !== null) {
+      window.clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+    if (startDelayRef.current !== null) {
+      window.clearTimeout(startDelayRef.current);
+      startDelayRef.current = null;
+    }
+  }, []);
+
+  const stopSpeaking = useCallback(() => {
+    if (speakSessionRef.current) {
+      speakSessionRef.current.cancel();
+      speakSessionRef.current = null;
+    } else if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    setIsSpeaking(false);
   }, []);
 
   const stopListening = useCallback(() => {
-    clearSilenceTimer();
+    clearTimers();
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
       } catch {
-        // Ignore stop errors if already ended
+        // ignore
       }
     }
     setIsListening(false);
-  }, [clearSilenceTimer]);
-
-  const stopSpeaking = useCallback(() => {
-    if (isTtsSupported) {
-      window.speechSynthesis.cancel();
-    }
-    setIsSpeaking(false);
-  }, [isTtsSupported]);
+  }, [clearTimers]);
 
   const speak = useCallback(
-    (text: string, overrideLang?: LanguageCode) => {
-      if (!isTtsSupported || !text.trim()) return;
-      try {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        const meta = getLanguageMeta(overrideLang || language);
-        utterance.lang = meta.ttsLocale;
-        utterance.rate = 0.96;
-
-        const voices = window.speechSynthesis.getVoices();
-        const matchedVoice =
-          voices.find((v) => v.lang.toLowerCase() === meta.ttsLocale.toLowerCase()) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith(meta.ttsLocale.split("-")[0].toLowerCase())) ||
-          voices.find((v) => v.lang.toLowerCase().includes("in"));
-        if (matchedVoice) {
-          utterance.voice = matchedVoice;
-        }
-
-        utterance.onstart = () => setIsSpeaking(true);
-        utterance.onend = () => setIsSpeaking(false);
-        utterance.onerror = () => setIsSpeaking(false);
-        setIsSpeaking(true);
-        window.speechSynthesis.speak(utterance);
-      } catch {
+    (
+      text: string,
+      overrideLang?: LanguageCode,
+      opts?: { urgent?: boolean }
+    ) => {
+      if (!text.trim()) return;
+      setLastSpokenText(text);
+      stopSpeaking();
+      if (muted) {
         setIsSpeaking(false);
+        return;
       }
+
+      speakSessionRef.current = speakSmart(text, overrideLang || language, {
+        urgent: opts?.urgent,
+        muted,
+        offline,
+        audioElement: audioElRef.current,
+        onStart: () => setIsSpeaking(true),
+        onDone: () => {
+          setIsSpeaking(false);
+          speakSessionRef.current = null;
+        },
+      });
     },
-    [isTtsSupported, language]
+    [language, muted, offline, stopSpeaking]
   );
+
+  const replayLast = useCallback(() => {
+    if (isSpeaking) {
+      stopSpeaking();
+      return;
+    }
+    if (lastSpokenText) {
+      speak(lastSpokenText);
+    }
+  }, [isSpeaking, lastSpokenText, speak, stopSpeaking]);
 
   const startListening = useCallback(() => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
-      onSpeechError?.("Mic speech recognition unavailable in this browser. Use Type / Test Voice Input below.");
+      onSpeechError?.("Mic speech unavailable in this browser. Tap Type to enter text.");
       return;
     }
 
+    // Echo guard: stop any active TTS and wait 120ms before opening mic
     stopSpeaking();
-    clearSilenceTimer();
+    clearTimers();
     transcriptBufferRef.current = "";
-    deliveredRef.current = false;
+    hasSubmittedRef.current = false;
     setInterimText("");
+    setSilenceRemainingMs(silenceTimeoutMs);
+    playMicStart(muted);
 
-    const recognition = new Ctor();
-    const meta = getLanguageMeta(language);
-    recognition.lang = meta.sttLocale;
-    recognition.continuous = true;
-    recognition.interimResults = true;
+    startDelayRef.current = window.setTimeout(() => {
+      const recognition = new Ctor();
+      const meta = getLanguageMeta(language);
+      recognition.lang = meta.sttLocale;
+      recognition.continuous = true;
+      recognition.interimResults = true;
 
-    const resetSilenceTimer = () => {
-      clearSilenceTimer();
-      silenceTimerRef.current = window.setTimeout(() => {
-        stopListening();
-      }, silenceTimeoutMs);
-    };
+      const resetSilenceTimer = () => {
+        if (silenceTimerRef.current !== null) window.clearTimeout(silenceTimerRef.current);
+        if (countdownIntervalRef.current !== null) window.clearInterval(countdownIntervalRef.current);
 
-    recognition.onresult = (event: SpeechRecognitionEventLike) => {
-      let combined = "";
-      for (let i = 0; i < event.results.length; i++) {
-        combined += event.results[i][0]?.transcript || "";
-      }
-      transcriptBufferRef.current = combined.trim();
-      setInterimText(transcriptBufferRef.current);
-      resetSilenceTimer();
-    };
+        const deadline = Date.now() + silenceTimeoutMs;
+        setSilenceRemainingMs(silenceTimeoutMs);
 
-    recognition.onerror = (ev) => {
-      clearSilenceTimer();
-      setIsListening(false);
-      if (ev?.error && ev.error !== "no-speech" && ev.error !== "aborted") {
-        onSpeechError?.(`Mic error: ${ev.error}. Try Type / Test Voice Input below.`);
-      }
-    };
+        countdownIntervalRef.current = window.setInterval(() => {
+          const left = Math.max(0, deadline - Date.now());
+          setSilenceRemainingMs(left);
+        }, 120);
 
-    recognition.onend = () => {
-      clearSilenceTimer();
-      setIsListening(false);
-      const finalResult = transcriptBufferRef.current.trim();
-      if (!deliveredRef.current) {
-        deliveredRef.current = true;
-        setInterimText("");
-        if (finalResult) {
-          onTranscriptFinal(finalResult);
-        } else {
-          onTranscriptFinal("");
+        silenceTimerRef.current = window.setTimeout(() => {
+          stopListening();
+        }, silenceTimeoutMs);
+      };
+
+      recognition.onresult = (event: SpeechRecognitionEventLike) => {
+        let combined = "";
+        for (let i = 0; i < event.results.length; i++) {
+          combined += event.results[i][0]?.transcript || "";
         }
-      }
-    };
+        transcriptBufferRef.current = combined.trim();
+        setInterimText(transcriptBufferRef.current);
+        resetSilenceTimer();
+      };
 
-    recognitionRef.current = recognition;
-    try {
-      recognition.start();
-      setIsListening(true);
-      resetSilenceTimer();
-    } catch {
-      setIsListening(false);
-      onSpeechError?.("Could not start microphone. Please allow mic permission or type below.");
-    }
-  }, [clearSilenceTimer, language, onSpeechError, onTranscriptFinal, silenceTimeoutMs, stopListening, stopSpeaking]);
+      recognition.onerror = (ev) => {
+        clearTimers();
+        setIsListening(false);
+        if (ev?.error && ev.error !== "no-speech" && ev.error !== "aborted") {
+          onSpeechError?.(`Mic error: ${ev.error}. Tap Type to enter text.`);
+        }
+      };
+
+      recognition.onend = () => {
+        clearTimers();
+        setIsListening(false);
+        playMicStop(muted);
+        const finalResult = transcriptBufferRef.current.trim();
+        if (!hasSubmittedRef.current) {
+          hasSubmittedRef.current = true;
+          setInterimText("");
+          onTranscriptFinal(finalResult);
+        }
+      };
+
+      recognitionRef.current = recognition;
+      try {
+        recognition.start();
+        setIsListening(true);
+        resetSilenceTimer();
+      } catch {
+        setIsListening(false);
+        onSpeechError?.("Could not start microphone. Please allow mic permission or tap Type.");
+      }
+    }, 120);
+  }, [
+    clearTimers,
+    language,
+    muted,
+    onSpeechError,
+    onTranscriptFinal,
+    silenceTimeoutMs,
+    stopListening,
+    stopSpeaking,
+  ]);
 
   useEffect(() => {
     return () => {
-      clearSilenceTimer();
+      clearTimers();
       if (recognitionRef.current) {
         try {
           recognitionRef.current.abort();
@@ -203,21 +267,22 @@ export function useVoice({
           // ignore
         }
       }
-      if (isTtsSupported) {
-        window.speechSynthesis.cancel();
-      }
+      stopSpeaking();
     };
-  }, [clearSilenceTimer, isTtsSupported]);
+  }, [clearTimers, stopSpeaking]);
 
   return {
     isListening,
     isSpeaking,
     interimText,
+    lastSpokenText,
+    silenceRemainingMs,
     isSttSupported,
     isTtsSupported,
     startListening,
     stopListening,
     speak,
     stopSpeaking,
+    replayLast,
   };
 }

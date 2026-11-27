@@ -98,6 +98,11 @@ class DuesResponse(BaseModel):
     income_passbook: IncomePassbookSummary
 
 
+class SelfCorrectionItem(BaseModel):
+    original: float
+    corrected: float
+
+
 class VoiceParseResponse(BaseModel):
     status: Literal["parsed", "needs_disambiguation", "noise_retry", "settlement"]
     intent: Literal["create_work_card", "daily_log", "settlement_request", "unclear_noise"]
@@ -111,7 +116,19 @@ class VoiceParseResponse(BaseModel):
     readback_text: str
     normalized_transcript: str = ""
     settlement_summary: Optional[ClientDueSummary] = None
+    corrections: List[SelfCorrectionItem] = Field(default_factory=list)
     engine: Literal["local", "gemini"] = "local"
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=1500)
+    language: str = "hinglish"
+    urgent: bool = False
+
+
+class LedgerUndoRequest(BaseModel):
+    entry_ids: List[int] = Field(default_factory=list)
+    card_id_created: Optional[int] = None
 
 
 class MarkPaidRequest(BaseModel):

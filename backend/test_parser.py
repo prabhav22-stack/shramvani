@@ -99,6 +99,9 @@ def test_multi_intent_with_self_correction(sample_cards):
     assert parts.amount == 280.0
     assert "Brush" in parts.note
     assert res.net_balance_preview == 655.0  # 975 + 280 - 600
+    assert len(res.corrections) == 1
+    assert res.corrections[0].original == 500.0
+    assert res.corrections[0].corrected == 600.0
 
 
 def test_create_work_card_intent(sample_cards):
@@ -191,3 +194,13 @@ def test_db_init_and_reset(tmp_path):
     database.reset_db(db_file)
     with database.db_session(db_file) as conn:
         assert conn.execute("SELECT COUNT(*) FROM work_cards").fetchone()[0] == 3
+
+
+def test_tts_preprocessor():
+    from tts_engine import prepare_for_speech
+
+    cleaned = prepare_for_speech("🚨 ₹1,830 UPI PIN मत डालिएगा •", "hi")
+    assert "₹" not in cleaned
+    assert "•" not in cleaned
+    assert "1830 रुपये" in cleaned
+    assert "यूपीआई" in cleaned

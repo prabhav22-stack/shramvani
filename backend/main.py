@@ -7,7 +7,7 @@ from typing import Dict, List
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from bank_analyzer import analyze_bank_sms
@@ -21,13 +21,16 @@ from models import (
     IncomePassbookSummary,
     LedgerConfirmRequest,
     LedgerEntryOut,
+    LedgerUndoRequest,
     MarkPaidRequest,
+    TTSRequest,
     VoiceParseRequest,
     VoiceParseResponse,
     WorkCardCreate,
     WorkCardOut,
 )
 from parser import parse_voice_command
+from tts_engine import synthesize_speech
 
 init_db()
 
@@ -340,6 +343,33 @@ def analyze_bank(payload: BankAnalyzeRequest) -> BankAlertOut:
 def demo_reset() -> Dict[str, object]:
     reset_db()
     return {"ok": True, "message": "Demo data reset cleanly"}
+
+
+@app.post("/api/ledger/undo")
+def undo_ledger(payload: LedgerUndoRequest) -> Dict[str, object]:
+    with db_session() as conn:
+        for entry_id in payload.entry_ids:
+            conn.execute("DELETE FROM ledger_entries WHERE id = ?", (entry_id,))
+        if payload.card_id_created is not None:
+            conn.execute("DELETE FROM work_cards WHERE id = ?", (payload.card_id_created,))
+    return {"ok": True}
+
+
+@app.post("/api/tts")
+async def generate_tts(payload: TTSRequest) -> Response:
+    try:
+        audio_bytes = await synthesize_speech(
+            text=payload.text,
+            language=payload.language,
+            urgent=payload.urgent,
+        )
+        return Response(
+            content=audio_bytes,
+            media_type="audio/mpeg",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Neural TTS unavailable: {exc}") from exc
 
 
 # Mount built frontend SPA when present

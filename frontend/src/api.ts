@@ -37,7 +37,16 @@ export const api = {
   listLedger: () => request<LedgerEntry[]>("/api/ledger"),
 
   confirmLedger: (payload: { items: LedgerItemDraft[]; work_card?: WorkCardCreate | null }) =>
-    request<{ ok: boolean; work_card: WorkCard | null; entries: LedgerEntry[] }>("/api/ledger/confirm", {
+    request<{ ok: boolean; work_card: WorkCard | null; entries: LedgerEntry[] }>(
+      "/api/ledger/confirm",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  undoLedger: (payload: { entry_ids: number[]; card_id_created?: number | null }) =>
+    request<{ ok: boolean }>("/api/ledger/undo", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
@@ -68,4 +77,20 @@ export const api = {
     request<{ ok: boolean; message: string }>("/api/demo/reset", {
       method: "POST",
     }),
+
+  fetchTtsAudio: async (
+    payload: { text: string; language: string; urgent?: boolean },
+    signal?: AbortSignal
+  ): Promise<Blob> => {
+    const res = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!res.ok) {
+      throw new Error(`TTS HTTP ${res.status}`);
+    }
+    return res.blob();
+  },
 };

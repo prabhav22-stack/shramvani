@@ -30,42 +30,42 @@ CREDIT_PATTERNS = (
 )
 
 SCAM_WARNINGS: Dict[str, str] = {
-    "hinglish": "Ruko! Yeh paise katne ka request hai, aane ka nahi. UPI PIN mat daalna! Paisa lene ke liye kabhi PIN nahi lagta.",
-    "hi": "रुको! यह पैसे कटने का रिक्वेस्ट है, आने का नहीं। UPI पिन मत डालना! पैसे पाने के लिए कभी पिन नहीं लगता।",
-    "ta": "நில்லுங்கள்! இது பணம் எடுப்பதற்கான கோரிக்கை, வருவதற்கானது அல்ல. UPI PIN போடாதீர்கள்!",
-    "te": "ఆగండి! ఇది డబ్బు కట్ అయ్యే రిక్వెస్ట్, వచ్చేది కాదు. UPI PIN ఎంటర్ చేయకండి!",
-    "mr": "थांबा! ही पैसे कापण्याची विनंती आहे, येण्याची नाही. UPI पिन टाकू नका!",
-    "kn": "ನಿಲ್ಲಿಸಿ! ಇದು ಹಣ ಕಡಿತವಾಗುವ ವಿನಂತಿ, ಬರುವುದಲ್ಲ. UPI PIN ನಮೂದಿಸಬೇಡಿ!",
-    "bn": "থামুন! এটি টাকা কাটার রিকোয়েস্ট, আসার নয়। UPI PIN দেবেন না!",
-    "gu": "થોભો! આ પૈસા કપાવાની વિનંતી છે, આવવાની નહીં. UPI PIN નાખશો નહીં!",
-    "ml": "നിൽക്കൂ! ഇത് പണം പോകാനുള്ള റിക്വസ്റ്റ് ആണ്, വരാനുള്ളതല്ല. UPI PIN നൽകരുത്!",
-    "en": "STOP! This is a money-deduction request, NOT a payment to you. Never enter your UPI PIN to receive money!",
+    "hinglish": "Ruko ji! Savdhaan rahiye! Yeh paise aane ka nahi, balki aapke khate se paise katne ka fraud request hai. Bhoolkar bhi apna UPI PIN mat daalna!",
+    "hi": "रुको जी! सावधान रहिए! यह पैसे आने का नहीं, बल्कि आपके खाते से पैसे कटने का फ्रॉड रिक्वेस्ट है। भूलकर भी अपना यूपीआई पिन मत डालिएगा!",
+    "ta": "நில்லுங்கள்! கவனமாக இருங்கள்! இது பணம் வரும் கோரிக்கை அல்ல, உங்கள் கணக்கிலிருந்து பணம் எடுப்பதற்கான மோசடி. ஒருபோதும் UPI PIN போடாதீர்கள்!",
+    "te": "ఆగండి! జాగ్రత్త! ఇది డబ్బు వచ్చే రిక్వెస్ట్ కాదు, మీ ఖాతా నుండి డబ్బు కట్ చేసే మోసం. ఎట్టి పరిస్థితుల్లోనూ UPI PIN ఎంటర్ చేయకండి!",
+    "mr": "थांबा जी! सावध राहा! ही पैसे येण्याची नाही तर खात्यातून पैसे कापण्याची फसवणूक आहे. चुकूनही UPI पिन टाकू नका!",
+    "kn": "ನಿಲ್ಲಿಸಿ! ಎಚ್ಚರ! ಇದು ಹಣ ಬರುವ ವಿನಂತಿಯಲ್ಲ, ನಿಮ್ಮ ಖಾತೆಯಿಂದ ಹಣ ಕದಿಯುವ ವಂಚನೆ. ಎಂದಿಗೂ UPI PIN ನಮೂದಿಸಬೇಡಿ!",
+    "bn": "থামুন! সাবধান! এটি টাকা আসার নয়, আপনার অ্যাকাউন্ট থেকে টাকা কাটার প্রতারণা। ভুল করেও UPI PIN দেবেন না!",
+    "gu": "થોભો! સાવધાન રહેજો! આ પૈસા આવવાની નહીં પણ ખાતામાંથી પૈસા કાપવાની છેતરપિંડી છે. ભૂલથી પણ UPI PIN નાખશો નહીં!",
+    "ml": "നിൽക്കൂ! സൂക്ഷിക്കുക! ഇത് പണം വരാനുള്ളതല്ല, അക്കൗണ്ടിൽ നിന്ന് പണം തട്ടാനുള്ള തട്ടിപ്പാണ്. ഒരിക്കലും UPI PIN നൽകരുത്!",
+    "en": "Stop and be careful! This is a fraud request to deduct money from your account, not to send you money. Never enter your UPI PIN to receive cash!",
 }
 
 MAB_EXPLANATIONS: Dict[str, str] = {
-    "hinglish": "Bank ne account mein minimum balance kam hone par ₹{amt} ka fine (MAB Penalty) kaata hai. Khate mein kam balance rakhne se yeh charge lagta hai — Zero-Balance Jan Dhan ya BSBDA account mein yeh fine nahi lagta.",
-    "hi": "बैंक ने खाते में न्यूनतम बैलेंस कम होने पर ₹{amt} का जुर्माना (MAB Penalty) काटा है। जीरो-बैलेंस जन धन खाते में यह चार्ज नहीं लगता।",
-    "ta": "வங்கியில் குறைந்தபட்ச இருப்பு இல்லாததால் ₹{amt} அபராதம் (MAB Penalty) பிடித்தம் செய்யப்பட்டுள்ளது.",
-    "te": "బ్యాంక్ ఖాతాలో కనీస బ్యాలెన్స్ లేకపోవడం వల్ల ₹{amt} జరిమానా (MAB Penalty) కట్ అయింది.",
-    "mr": "बँक खात्यात किमान शिल्लक नसल्यामुळे ₹{amt} दंड (MAB Penalty) कापला गेला आहे.",
-    "kn": "ಬ್ಯಾಂಕ್ ಖಾತೆಯಲ್ಲಿ ಕನಿಷ್ಠ ಬ್ಯಾಲೆನ್ಸ್ ಇಲ್ಲದ ಕಾರಣ ₹{amt} ದಂಡ (MAB Penalty) ಕಡಿತವಾಗಿದೆ.",
-    "bn": "ব্যাঙ্ক অ্যাকাউন্টে ন্যূনতম ব্যালেন্স না থাকায় ₹{amt} জরিমানা (MAB Penalty) কাটা হয়েছে।",
-    "gu": "બેંક ખાતામાં મિનિમમ બેલેન્સ ઓછું હોવાથી ₹{amt} દંડ (MAB Penalty) કપાયો છે.",
-    "ml": "ബാങ്ക് അക്കൗണ്ടിൽ മിനിമം ബാലൻസ് ഇല്ലാത്തതിനാൽ ₹{amt} പിഴ (MAB Penalty) ഈടാക്കിയിരിക്കുന്നു.",
-    "en": "Your bank deducted ₹{amt} as a Minimum Average Balance (MAB) penalty because the balance dropped below the required limit. Consider switching to a zero-balance BSBDA/Jan Dhan account.",
+    "hinglish": "Ji, bank ne khate mein minimum balance kam hone par {amt} rupaye ka fine (MAB Penalty) kaata hai. Agar aap Zero-Balance Jan Dhan ya BSBDA khata rakhein toh yeh charge nahi lagega.",
+    "hi": "जी, बैंक ने खाते में न्यूनतम बैलेंस कम होने पर {amt} रुपये का जुर्माना काटा है। जीरो-बैलेंस जन धन खाते में यह शुल्क नहीं लगता।",
+    "ta": "வங்கியில் குறைந்தபட்ச இருப்பு இல்லாததால் {amt} ரூபாய் அபராதம் பிடித்தம் செய்யப்பட்டுள்ளது.",
+    "te": "బ్యాంక్ ఖాతాలో కనీస బ్యాలెన్స్ లేకపోవడం వల్ల {amt} రూపాయలు జరిమానా కట్ అయింది.",
+    "mr": "जी, बँक खात्यात किमान शिल्लक नसल्यामुळे {amt} रुपये दंड कापला गेला आहे.",
+    "kn": "ಬ್ಯಾಂಕ್ ಖಾತೆಯಲ್ಲಿ ಕನಿಷ್ಠ ಬ್ಯಾಲೆನ್ಸ್ ಇಲ್ಲದ ಕಾರಣ {amt} ರೂಪಾಯಿ ದಂಡ ಕಡಿತವಾಗಿದೆ.",
+    "bn": "ব্যাঙ্ক অ্যাকাউন্টে ন্যূনতম ব্যালেন্স না থাকায় {amt} টাকা জরিমানা কাটা হয়েছে।",
+    "gu": "બેંક ખાતામાં મિનિમમ બેલેન્સ ઓછું હોવાથી {amt} રૂપિયા દંડ કપાયો છે.",
+    "ml": "ബാങ്ക് അക്കൗണ്ടിൽ മിനിമം ബാലൻസ് ഇല്ലാത്തതിനാൽ {amt} രൂപ പിഴ ഈടാക്കിയിരിക്കുന്നു.",
+    "en": "Your bank deducted {amt} rupees as a minimum average balance penalty. Switching to a zero-balance Jan Dhan or BSBDA account avoids this fee.",
 }
 
 CREDIT_EXPLANATIONS: Dict[str, str] = {
-    "hinglish": "Badhai ho! Aapke bank account mein ₹{amt} UPI se aaye hain (credit hue hain).",
-    "hi": "बधाई हो! आपके बैंक खाते में ₹{amt} UPI से जमा हुए हैं।",
-    "ta": "நல்ல செய்தி! உங்கள் வங்கிக் கணக்கில் ₹{amt} UPI மூலம் வரவு வைக்கப்பட்டுள்ளது.",
-    "te": "శుభవार्త! మీ బ్యాంక్ ఖాతాలోకి ₹{amt} UPI ద్వారా జమ అయ్యాయి.",
-    "mr": "छान! तुमच्या बँक खात्यात ₹{amt} UPI द्वारे जमा झाले आहेत.",
-    "kn": "ಶುಭ ಸುದ್ದಿ! ನಿಮ್ಮ ಬ್ಯಾಂಕ್ ಖಾತೆಗೆ ₹{amt} UPI ಮೂಲಕ ಜಮೆಯಾಗಿದೆ.",
-    "bn": "সুখবর! আপনার ব্যাঙ্ক অ্যাকাউন্টে ₹{amt} UPI-এর মাধ্যমে জমা হয়েছে।",
-    "gu": "સારા સમાચાર! તમારા બેંક ખાતામાં ₹{amt} UPI દ્વારા જમા થયા છે.",
-    "ml": "സന്തോഷവാർത്ത! നിങ്ങളുടെ ബാങ്ക് അക്കൗണ്ടിലേക്ക് ₹{amt} UPI വഴി ക്രെഡിറ്റ് ആയിട്ടുണ്ട്.",
-    "en": "Good news! ₹{amt} has been credited to your bank account via UPI.",
+    "hinglish": "Badhai ho ji! Aapke bank khate mein {amt} rupaye UPI se jama hue hain.",
+    "hi": "बधाई हो जी! आपके बैंक खाते में {amt} रुपये यूपीआई से जमा हुए हैं।",
+    "ta": "நல்ல செய்தி! உங்கள் வங்கிக் கணக்கில் {amt} ரூபாய் UPI மூலம் வரவு வைக்கப்பட்டுள்ளது.",
+    "te": "శుభవార్త అండీ! మీ బ్యాంక్ ఖాతాలోకి {amt} రూపాయలు UPI ద్వారా జమ అయ్యాయి.",
+    "mr": "छान बातमी जी! तुमच्या बँक खात्यात {amt} रुपये UPI द्वारे जमा झाले आहेत.",
+    "kn": "ಶುಭ ಸುದ್ದಿ! ನಿಮ್ಮ ಬ್ಯಾಂಕ್ ಖಾತೆಗೆ {amt} ರೂಪಾಯಿ UPI ಮೂಲಕ ಜಮೆಯಾಗಿದೆ.",
+    "bn": "সুখবর! আপনার ব্যাঙ্ক অ্যাকাউন্টে {amt} টাকা UPI-এর মাধ্যমে জমা হয়েছে।",
+    "gu": "સારા સમાચાર! તમારા બેંક ખાતામાં {amt} રૂપિયા UPI દ્વારા જમા થયા છે.",
+    "ml": "സന്തോഷവാർത്ത! നിങ്ങളുടെ ബാങ്ക് അക്കൗണ്ടിലേക്ക് {amt} രൂപ UPI വഴി ക്രെഡിറ്റ് ആയിട്ടുണ്ട്.",
+    "en": "Good news! {amt} rupees have been credited to your bank account via UPI.",
 }
 
 
@@ -145,9 +145,9 @@ def analyze_bank_sms(
     if is_scam:
         warning = SCAM_WARNINGS.get(language, SCAM_WARNINGS["hinglish"])
         if amount:
-            prefix = f"⚠️ ₹{amt_str} SCAM ALERT: "
+            prefix = f"₹{amt_str} SCAM ALERT: "
         else:
-            prefix = "⚠️ SCAM ALERT: "
+            prefix = "SCAM ALERT: "
         return {
             "category": "scam",
             "amount": amount,

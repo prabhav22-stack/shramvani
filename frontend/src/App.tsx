@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Info } from "lucide-react";
+import { CheckCircle2, Info, RotateCcw, X } from "lucide-react";
 import { api } from "./api";
 import { BankTab } from "./components/BankTab";
 import { DemoDrawer, DemoScenario } from "./components/DemoDrawer";
@@ -8,6 +8,7 @@ import { LanguageScreen } from "./components/LanguageScreen";
 import { LogTab } from "./components/LogTab";
 import { MicDock } from "./components/MicDock";
 import { TopBar } from "./components/TopBar";
+import { WelcomeScreen } from "./components/WelcomeScreen";
 import { useVoice } from "./hooks/useVoice";
 import { TRANSLATIONS } from "./i18n/translations";
 import {
@@ -23,15 +24,22 @@ import {
   VoiceParseResponse,
   WorkCard,
   WorkCardCreate,
+  WorkerProfile,
 } from "./types";
+import { playScamAlert, playSuccess } from "./utils/earcons";
 import { formatINR } from "./utils/format";
 
 const LS_LANGUAGE_KEY = "shramvani_language";
 const LS_OFFLINE_QUEUE_KEY = "shramvani_offline_queue";
+const LS_PROFILE_KEY = "shramvani_worker_profile";
+const LS_MUTED_KEY = "shramvani_audio_muted";
+const LS_LARGE_TEXT_KEY = "shramvani_large_text";
 
 const SPOKEN_CONFIRM_WORDS = [
   "haan",
   "han",
+  "ha",
+  "ji",
   "yes",
   "ok",
   "okay",
@@ -39,19 +47,54 @@ const SPOKEN_CONFIRM_WORDS = [
   "save",
   "theek hai",
   "sahi hai",
+  "pakka",
+  "हाँ",
+  "हां",
+  "जी",
+  "ठीक है",
+  "सही है",
+  "सेव",
+  "आमा",
+  "ஆமாம்",
+  "అవును",
+  "हो",
+  "हौदु",
+  "হ্যাঁ",
+  "હા",
+  "അതെ",
 ];
+
+const SPOKEN_CANCEL_WORDS = ["nahi", "cancel", "no", "नहीं", "रद्द", "mat karo"];
 
 export default function App() {
   const [savedLang, setSavedLang] = useState<LanguageCode | null>(() => {
     const raw = localStorage.getItem(LS_LANGUAGE_KEY);
     return (raw as LanguageCode) || null;
   });
-  const [showLanguageScreen, setShowLanguageScreen] = useState<boolean>(() => {
-    return !localStorage.getItem(LS_LANGUAGE_KEY);
-  });
+  const [showWelcomeScreen, setShowWelcomeScreen] = useState<boolean>(true);
+  const [showLanguageScreen, setShowLanguageScreen] = useState<boolean>(false);
 
   const activeLanguage: LanguageCode = savedLang || "hinglish";
   const t = TRANSLATIONS[activeLanguage];
+
+  const [workerProfile, setWorkerProfile] = useState<WorkerProfile>(() => {
+    try {
+      const raw = localStorage.getItem(LS_PROFILE_KEY);
+      if (raw) return JSON.parse(raw) as WorkerProfile;
+    } catch {
+      // ignore
+    }
+    return { name: "", trade: "Karigar", upiId: "shramvani@upi" };
+  });
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileDraft, setProfileDraft] = useState<WorkerProfile>(workerProfile);
+
+  const [audioMuted, setAudioMuted] = useState<boolean>(() => {
+    return localStorage.getItem(LS_MUTED_KEY) === "true";
+  });
+  const [largeText, setLargeText] = useState<boolean>(() => {
+    return localStorage.getItem(LS_LARGE_TEXT_KEY) === "true";
+  });
 
   const [activeTab, setActiveTab] = useState<TabId>("log");
   const [isOffline, setIsOffline] = useState(false);
@@ -75,14 +118,26 @@ export default function App() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [toast, setToast] = useState<{ text: string; kind: "success" | "info" } | null>(null);
+  const [toast, setToast] = useState<{
+    text: string;
+    kind: "success" | "info";
+    undoData?: { entryIds: number[]; cardIdCreated: number | null };
+  } | null>(null);
 
-  const showToast = useCallback((text: string, kind: "success" | "info" = "success") => {
-    setToast({ text, kind });
-    window.setTimeout(() => {
-      setToast((curr) => (curr?.text === text ? null : curr));
-    }, 3500);
-  }, []);
+  const showToast = useCallback(
+    (
+      text: string,
+      kind: "success" | "info" = "success",
+      undoData?: { entryIds: number[]; cardIdCreated: number | null }
+    ) => {
+      setToast({ text, kind, undoData });
+      const duration = undoData ? 5000 : 3500;
+      window.setTimeout(() => {
+        setToast((curr) => (curr?.text === text ? null : curr));
+      }, duration);
+    },
+    []
+  );
 
   const refreshData = useCallback(async () => {
     try {
@@ -111,14 +166,38 @@ export default function App() {
     localStorage.setItem(LS_OFFLINE_QUEUE_KEY, JSON.stringify(offlineQueue));
   }, [offlineQueue]);
 
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned: WorkerProfile = {
+      name: profileDraft.name.trim(),
+      trade: profileDraft.trade.trim() || "Karigar",
+      upiId: profileDraft.upiId.trim() || "shramvani@upi",
+    };
+    setWorkerProfile(cleaned);
+    localStorage.setItem(LS_PROFILE_KEY, JSON.stringify(cleaned));
+    setProfileModalOpen(false);
+    playSuccess(audioMuted);
+  };
+
+  const handleUndoToast = async () => {
+    if (!toast?.undoData) return;
+    const { entryIds, cardIdCreated } = toast.undoData;
+    setToast(null);
+    await api.undoLedger({ entry_ids: entryIds, card_id_created: cardIdCreated });
+    await refreshData();
+  };
+
   const handleConfirmLedger = useCallback(
     async (items: LedgerItemDraft[], workCard?: WorkCardCreate | null) => {
-      await api.confirmLedger({ items, work_card: workCard || null });
+      const res = await api.confirmLedger({ items, work_card: workCard || null });
       setPendingParse(null);
       await refreshData();
-      showToast("Saved to ShramVani ledger!", "success");
+      playSuccess(audioMuted);
+      const entryIds = res.entries.map((e) => e.id);
+      const cardIdCreated = res.work_card ? res.work_card.id : null;
+      showToast(t.entrySavedMsg, "success", { entryIds, cardIdCreated });
     },
-    [refreshData, showToast]
+    [audioMuted, refreshData, showToast, t.entrySavedMsg]
   );
 
   const processTranscriptRef = React.useRef<(text: string, overrideTab?: TabId) => Promise<void>>(
@@ -129,39 +208,79 @@ export default function App() {
     isListening,
     isSpeaking,
     interimText,
+    lastSpokenText,
+    silenceRemainingMs,
     startListening,
     stopListening,
     speak,
     stopSpeaking,
+    replayLast,
   } = useVoice({
     language: activeLanguage,
     silenceTimeoutMs: 3000,
+    muted: audioMuted,
+    offline: isOffline,
     onTranscriptFinal: (transcript) => {
       processTranscriptRef.current(transcript);
     },
     onSpeechError: (msg) => showToast(msg, "info"),
   });
 
+  const handleToggleMute = useCallback(() => {
+    setAudioMuted((prev) => {
+      const next = !prev;
+      localStorage.setItem(LS_MUTED_KEY, String(next));
+      if (next) stopSpeaking();
+      return next;
+    });
+  }, [stopSpeaking]);
+
+  const handleToggleLargeText = useCallback(() => {
+    setLargeText((prev) => {
+      const next = !prev;
+      localStorage.setItem(LS_LARGE_TEXT_KEY, String(next));
+      return next;
+    });
+  }, []);
+
   const processTranscript = useCallback(
     async (transcript: string, overrideTab?: TabId) => {
       const clean = transcript.trim();
+      const lower = clean.toLowerCase();
       const targetTab = overrideTab || activeTab;
 
-      // Hands-free spoken confirmation if Confirmation Gate is visible
-      if (
-        pendingParse &&
-        pendingParse.status === "parsed" &&
-        clean &&
-        SPOKEN_CONFIRM_WORDS.some(
-          (w) => clean.toLowerCase() === w || clean.toLowerCase().startsWith(w + " ")
-        )
-      ) {
-        await handleConfirmLedger(pendingParse.items, pendingParse.work_card_draft);
-        speak(activeLanguage === "en" ? "Saved!" : "Hisaab save ho gaya!");
-        return;
+      // Multi-language spoken confirmation or cancellation
+      if (pendingParse && pendingParse.status === "parsed" && clean) {
+        const isConfirm = SPOKEN_CONFIRM_WORDS.some(
+          (w) => lower === w || lower.startsWith(w + " ") || clean === w
+        );
+        if (isConfirm) {
+          await handleConfirmLedger(pendingParse.items, pendingParse.work_card_draft);
+          speak(
+            activeLanguage === "hi"
+              ? "जी, हिसाब पक्का सेव हो गया।"
+              : activeLanguage === "en"
+              ? "Saved to your ledger!"
+              : "Ji, hisaab save ho gaya!"
+          );
+          return;
+        }
+        const isCancel = SPOKEN_CANCEL_WORDS.some(
+          (w) => lower === w || lower.startsWith(w + " ") || clean === w
+        );
+        if (isCancel) {
+          setPendingParse(null);
+          speak(
+            activeLanguage === "hi"
+              ? "ठीक है जी, रद्द कर दिया।"
+              : activeLanguage === "en"
+              ? "Okay, cancelled."
+              : "Theek hai ji, cancel kar diya."
+          );
+          return;
+        }
       }
 
-      // Offline mode queuing
       if (isOffline) {
         if (!clean) {
           speak(t.noiseRetryPrompt);
@@ -181,7 +300,9 @@ export default function App() {
         setOfflineQueue((prev) => [entry, ...prev]);
         setActiveTab("log");
         speak(
-          activeLanguage === "en"
+          activeLanguage === "hi"
+            ? "जी, ऑफलाइन कतार में सेव हो गया। इंटरनेट आते ही सिंक हो जाएगा।"
+            : activeLanguage === "en"
             ? "Saved offline. Will sync automatically when back online."
             : "Offline queue mein save ho gaya. Online aate hi sync ho jayega."
         );
@@ -237,7 +358,7 @@ export default function App() {
     if (remaining.length > 0) {
       setOfflineQueue(remaining);
     }
-    showToast(`Syncing offline note: "${nextItem.transcript}"`, "info");
+    showToast(`Syncing: "${nextItem.transcript}"`, "info");
     setIsProcessing(true);
     try {
       const res = await api.parseVoice({
@@ -263,13 +384,29 @@ export default function App() {
     }
   };
 
+  const handleWelcomeGetStarted = () => {
+    setShowWelcomeScreen(false);
+    if (!savedLang) {
+      setShowLanguageScreen(true);
+    } else {
+      setShowLanguageScreen(false);
+      speak(TRANSLATIONS[savedLang].welcomeGreeting, savedLang);
+    }
+  };
+
   const handleSelectLanguage = (code: LanguageCode, speakWelcome = true) => {
     localStorage.setItem(LS_LANGUAGE_KEY, code);
     setSavedLang(code);
     setShowLanguageScreen(false);
+    setShowWelcomeScreen(false);
     if (speakWelcome) {
       speak(TRANSLATIONS[code].welcomeGreeting, code);
     }
+  };
+
+  const handleQuickLogDay = (card: WorkCard) => {
+    const command = `${card.client_name} ke yahan aaj full day kaam`;
+    processTranscript(command, "log");
   };
 
   const handleAnalyzeBankSms = async (smsText: string, question?: string) => {
@@ -279,14 +416,22 @@ export default function App() {
       language: activeLanguage,
     });
     await refreshData();
-    speak(alert.plain_summary);
+    if (alert.is_scam) {
+      playScamAlert(audioMuted);
+      window.setTimeout(() => {
+        speak(alert.plain_summary, activeLanguage, { urgent: true });
+      }, 280);
+    } else {
+      speak(alert.plain_summary);
+    }
     return alert;
   };
 
   const handleMarkPaid = async (cardId: number, amount: number) => {
     await api.markDuePaid(cardId, { amount });
     await refreshData();
-    showToast(`Marked ${formatINR(amount)} as Paid!`, "success");
+    playSuccess(audioMuted);
+    showToast(`${formatINR(amount)} ${t.badgePaid}`, "success");
   };
 
   const handleMarkPaidFromMatch = async (cardId: number, amount: number, clientName: string) => {
@@ -295,8 +440,9 @@ export default function App() {
       note: `Auto-matched UPI credit from ${clientName}`,
     });
     await refreshData();
+    playSuccess(audioMuted);
     speak(`${clientName}: ${formatINR(amount)} ${t.badgePaid}`);
-    showToast(`${clientName} marked as Paid!`, "success");
+    showToast(`${clientName}: ${t.badgePaid}`, "success");
   };
 
   const handleRunDemoScenario = async (scenario: DemoScenario) => {
@@ -360,11 +506,28 @@ export default function App() {
   const hasScamAlert = useMemo(() => bankAlerts.some((a) => a.is_scam), [bankAlerts]);
 
   return (
-    <div className="min-h-dvh w-full bg-[radial-gradient(circle_at_top,#1B2B4B_0%,#0B1220_65%)] flex justify-center md:items-center md:py-4">
-      <div className="w-full max-w-[430px] h-dvh md:h-[calc(100dvh-2rem)] md:max-h-[860px] md:rounded-[28px] bg-[#F6F4EF] md:shadow-[0_24px_80px_rgba(0,0,0,0.55)] md:ring-1 md:ring-white/15 relative flex flex-col overflow-hidden print-reset-frame">
-        {showLanguageScreen ? (
+    <div className="min-h-dvh w-full bg-[radial-gradient(circle_at_top,#3A1F16_0%,#0D1117_62%)] flex justify-center md:items-center md:py-4">
+      <div
+        className={`w-full max-w-[420px] h-dvh md:h-[calc(100dvh-2rem)] md:max-h-[850px] md:rounded-[28px] bg-[#F7F4EE] md:shadow-[0_24px_80px_rgba(0,0,0,0.62)] md:ring-1 md:ring-[#E2B55A]/20 relative flex flex-col overflow-hidden print-reset-frame ${
+          largeText ? "text-[112%]" : ""
+        }`}
+      >
+        <div className="absolute inset-0 paper-grain opacity-[0.03] pointer-events-none no-print" />
+
+        {showWelcomeScreen ? (
+          <WelcomeScreen
+            language={activeLanguage}
+            hasSavedLanguage={Boolean(savedLang)}
+            onGetStarted={handleWelcomeGetStarted}
+            onChangeLanguage={() => {
+              setShowWelcomeScreen(false);
+              setShowLanguageScreen(true);
+            }}
+          />
+        ) : showLanguageScreen ? (
           <LanguageScreen
             currentLanguage={savedLang}
+            offline={isOffline}
             onSelectLanguage={handleSelectLanguage}
           />
         ) : (
@@ -373,19 +536,21 @@ export default function App() {
               language={activeLanguage}
               isOffline={isOffline}
               offlineCount={offlineQueue.length}
+              largeText={largeText}
               onOpenLanguagePicker={() => setShowLanguageScreen(true)}
               onToggleOffline={handleToggleOffline}
+              onToggleLargeText={handleToggleLargeText}
               onOpenDemo={() => setDemoOpen(true)}
             />
 
-            {/* Floating Toast Pill below TopBar */}
+            {/* Floating Toast Pill with Optional 5-Second Undo Action */}
             {toast && (
-              <div className="absolute top-16 left-3 right-3 z-40 flex justify-center pointer-events-none no-print">
+              <div className="absolute top-14 left-3 right-3 z-40 flex justify-center no-print">
                 <div
                   className={`px-3.5 py-2 rounded-full shadow-lg text-xs font-bold flex items-center gap-2 animate-slideUp border ${
                     toast.kind === "success"
-                      ? "bg-[#0F1D36] text-emerald-300 border-emerald-500/30"
-                      : "bg-[#0F1D36] text-amber-200 border-amber-400/30"
+                      ? "bg-[#0E3A35] text-emerald-200 border-emerald-400/35"
+                      : "bg-[#0E3A35] text-[#FCD34D] border-[#E2B55A]/35"
                   }`}
                 >
                   {toast.kind === "success" ? (
@@ -394,11 +559,21 @@ export default function App() {
                     <Info className="w-4 h-4 shrink-0" />
                   )}
                   <span className="truncate">{toast.text}</span>
+                  {toast.undoData && (
+                    <button
+                      type="button"
+                      onClick={handleUndoToast}
+                      className="ml-1 px-2 py-0.5 rounded-full bg-[#E2B55A] hover:bg-[#D4A446] text-[#1C1917] text-[10px] font-extrabold inline-flex items-center gap-1 shrink-0"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      <span>{t.undoBtn}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
 
-            <main className="flex-1 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-6 space-y-4">
+            <main className="flex-1 overflow-y-auto overscroll-contain px-3.5 pt-3 pb-4 space-y-3 relative z-10">
               {activeTab === "log" && (
                 <LogTab
                   language={activeLanguage}
@@ -408,6 +583,12 @@ export default function App() {
                   pendingParse={pendingParse}
                   offlineQueue={offlineQueue}
                   isOffline={isOffline}
+                  workerProfile={workerProfile}
+                  onOpenProfileModal={() => {
+                    setProfileDraft(workerProfile);
+                    setProfileModalOpen(true);
+                  }}
+                  onQuickLogDay={handleQuickLogDay}
                   onConfirm={handleConfirmLedger}
                   onDismissPending={() => setPendingParse(null)}
                   onSpeak={(txt) => speak(txt)}
@@ -424,6 +605,7 @@ export default function App() {
                 <DuesTab
                   language={activeLanguage}
                   dues={dues}
+                  workerProfile={workerProfile}
                   activeSettlementCardId={activeSettlementCardId}
                   onClearSettlementTrigger={() => setActiveSettlementCardId(null)}
                   onMarkPaid={handleMarkPaid}
@@ -437,7 +619,7 @@ export default function App() {
                   alerts={bankAlerts}
                   onAnalyzeSms={handleAnalyzeBankSms}
                   onMarkPaidFromMatch={handleMarkPaidFromMatch}
-                  onSpeak={(txt) => speak(txt)}
+                  onSpeak={(txt, opts) => speak(txt, activeLanguage, opts)}
                 />
               )}
             </main>
@@ -447,21 +629,95 @@ export default function App() {
               activeTab={activeTab}
               micState={micState}
               interimText={interimText}
+              silenceRemainingMs={silenceRemainingMs}
+              lastSpokenText={lastSpokenText}
+              audioMuted={audioMuted}
               pendingDuesCount={pendingDuesCount}
               hasScamAlert={hasScamAlert}
               onSelectTab={setActiveTab}
               onMicTap={handleMicTap}
+              onMicStartHold={startListening}
+              onMicReleaseHold={stopListening}
+              onReplayLast={replayLast}
+              onToggleMute={handleToggleMute}
               onSubmitTypedTranscript={(text) => processTranscript(text)}
             />
 
             <DemoDrawer
               open={demoOpen}
+              language={activeLanguage}
               health={health}
               resetting={resetting}
               onClose={() => setDemoOpen(false)}
               onRunScenario={handleRunDemoScenario}
               onResetDemo={handleResetDemo}
             />
+
+            {/* Worker Profile & Personal UPI ID Modal */}
+            {profileModalOpen && (
+              <div className="absolute inset-0 z-50 bg-[#0D1117]/70 backdrop-blur-[2px] flex items-center justify-center p-4 no-print">
+                <form
+                  onSubmit={handleSaveProfile}
+                  className="w-full bg-[#F7F4EE] rounded-3xl border border-[#E2B55A]/40 shadow-2xl overflow-hidden animate-slideUp"
+                >
+                  <div className="bg-[#0E3A35] text-white px-4 py-3 flex items-center justify-between">
+                    <span className="font-extrabold text-sm">{t.profileTitle}</span>
+                    <button
+                      type="button"
+                      onClick={() => setProfileModalOpen(false)}
+                      className="p-1 rounded-full bg-white/10 text-[#CBE3E0]"
+                      aria-label={t.cancel}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="p-4 space-y-3 text-xs">
+                    <div>
+                      <label className="block font-bold text-[#44403C] mb-1">
+                        {t.profileNameLabel}
+                      </label>
+                      <input
+                        type="text"
+                        value={profileDraft.name}
+                        onChange={(e) => setProfileDraft({ ...profileDraft, name: e.target.value })}
+                        placeholder="e.g. Raju Mistri"
+                        className="w-full rounded-xl border border-[#DFD5C5] bg-white px-3 py-2 text-sm font-semibold text-[#1C1917]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-[#44403C] mb-1">
+                        {t.profileTradeLabel}
+                      </label>
+                      <input
+                        type="text"
+                        value={profileDraft.trade}
+                        onChange={(e) => setProfileDraft({ ...profileDraft, trade: e.target.value })}
+                        placeholder="e.g. Electrician / Plumber"
+                        className="w-full rounded-xl border border-[#DFD5C5] bg-white px-3 py-2 text-sm font-semibold text-[#1C1917]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-[#44403C] mb-1">
+                        {t.profileUpiLabel}
+                      </label>
+                      <input
+                        type="text"
+                        value={profileDraft.upiId}
+                        onChange={(e) => setProfileDraft({ ...profileDraft, upiId: e.target.value })}
+                        placeholder="e.g. raju@okicici"
+                        className="w-full rounded-xl border border-[#DFD5C5] bg-white px-3 py-2 text-sm font-semibold text-[#1C1917]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full h-11 rounded-xl bg-[#0D7A52] hover:bg-[#096241] text-white font-extrabold text-sm shadow-sm"
+                    >
+                      {t.profileSaveBtn}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
           </>
         )}
       </div>

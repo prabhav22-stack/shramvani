@@ -9,6 +9,7 @@ from models import (
     DisambiguationCandidate,
     LedgerEntryOut,
     LedgerItemDraft,
+    SelfCorrectionItem,
     VoiceParseResponse,
     WorkCardCreate,
     WorkCardOut,
@@ -450,24 +451,40 @@ def normalize_indian_numbers(text: str) -> str:
     return rebuilt
 
 
+def extract_self_corrections(text: str) -> Tuple[str, List[SelfCorrectionItem]]:
+    """
+    Detect mid-sentence corrections like '500... nahi 600' or '1.5... sorry 2.5'
+    and return (corrected_text, list_of_correction_diffs).
+    """
+    corr_pattern = "|".join(re.escape(w) for w in CORRECTION_WORDS)
+    pattern = re.compile(
+        rf"(\d+(?:\.\d+)?)\s*(?:[.,;!?…]+|\s+(?:rupaye|rs|din|day|ka|ke)?)*\s*\b(?:{corr_pattern})\b(?:\s+(?:actually|matlab|nahi|sorry|sirf|only))*\s*(\d+(?:\.\d+)?)",
+        flags=re.IGNORECASE,
+    )
+    corrections: List[SelfCorrectionItem] = []
+
+    def _repl(match: re.Match[str]) -> str:
+        orig = float(match.group(1))
+        corr = float(match.group(2))
+        corrections.append(SelfCorrectionItem(original=orig, corrected=corr))
+        return match.group(2)
+
+    prev = text
+    for _ in range(4):
+        updated = pattern.sub(_repl, prev)
+        if updated == prev:
+            break
+        prev = updated
+    return prev, corrections
+
+
 def apply_self_corrections(text: str) -> str:
     """
     Detect mid-sentence corrections like '500... nahi 600' or '1.5... sorry 2.5'
     and replace the preceding number with the corrected number.
     """
-    corr_pattern = "|".join(re.escape(w) for w in CORRECTION_WORDS)
-    # Match: <num1> <short filler/punct/units up to 18 chars> <correction_word> <optional filler> <num2>
-    pattern = re.compile(
-        rf"(\d+(?:\.\d+)?)\s*(?:[.,;!?…]+|\s+(?:rupaye|rs|din|day|ka|ke)?)*\s*\b(?:{corr_pattern})\b(?:\s+(?:actually|matlab|nahi|sorry|sirf|only))*\s*(\d+(?:\.\d+)?)",
-        flags=re.IGNORECASE,
-    )
-    prev = text
-    for _ in range(4):
-        updated = pattern.sub(r"\2", prev)
-        if updated == prev:
-            break
-        prev = updated
-    return prev
+    corrected, _ = extract_self_corrections(text)
+    return corrected
 
 
 def is_noise_or_empty(transcript: str) -> bool:
@@ -794,97 +811,97 @@ def _compute_net_preview(items: List[LedgerItemDraft]) -> float:
     return round(total, 2)
 
 
-# Localized readback templates for all 10 languages
+# Warm, polite, conversational readback templates across all 10 languages
 READBACK_TEMPLATES: Dict[str, Dict[str, str]] = {
     "hinglish": {
-        "noise": "Awaaz saaf nahi aayi. Kripya thoda dheere aur paas se dobara bolein.",
-        "disambiguate": "Mujhe ek se zyada {name} mile hain. Sahi client chunein: {options}.",
-        "work_card": "Naya kaam card taiyaar hai: {client} ({trade}), ₹{rate} roz, {payout} payment. Confirm karein?",
-        "daily_log": "{client} ke liye entry taiyaar hai: {summary}. Net hisaab ₹{net}. Confirm karein?",
-        "settlement": "{client} ka kul baaki ₹{net} hai ({days} din kaam, ₹{parts} samaan, ₹{adv} advance). WhatsApp bill bhej sakte hain.",
-        "repair_amount": "{client} ki entry mein rakam clear nahi hai. Kripya amber box mein sahi rakam daalein.",
-        "repair_client": "Client ka naam clear nahi hua. Kripya sahi client card chunein.",
+        "noise": "Maaf kijiye ji, awaaz saaf nahi aayi. Kripya thoda paas se aaram se dobara bolein.",
+        "disambiguate": "Ji, ek se zyada {name} mile hain. Sahi client chunein: {options}.",
+        "work_card": "Ji bilkul! Naya kaam card taiyaar hai: {client} ke liye {trade}, {rate} rupaye roz, aur {payout} payment. Kya save kar doon? Haan boliye ya confirm dabaiye.",
+        "daily_log": "Ji bilkul! {client} ka aaj ka hisaab likh liya hai: {summary}. Total {net} rupaye bante hain. Kya save kar doon? Haan boliye ya confirm dabaiye.",
+        "settlement": "{client} ji ka kul baaki {net} rupaye hai, jismein {days} din ka kaam, {parts} rupaye samaan, aur {adv} rupaye kharchi shamil hai. Aap WhatsApp bill bhej sakte hain.",
+        "repair_amount": "Ji, {client} ki entry mein rakam saaf nahi hui. Kripya peele box mein sahi rakam daal dein.",
+        "repair_client": "Ji, client ka naam samajh nahi aaya. Kripya peele box se sahi client card chunein.",
     },
     "hi": {
-        "noise": "आवाज़ साफ़ नहीं आई। कृपया थोड़ा धीरे और पास से दोबारा बोलें।",
-        "disambiguate": "एक से ज़्यादा {name} मिले हैं। सही ग्राहक चुनें: {options}।",
-        "work_card": "नया काम कार्ड तैयार है: {client} ({trade}), ₹{rate} रोज़। क्या सेव करें?",
-        "daily_log": "{client} के लिए हिसाब तैयार है: {summary}। कुल नेट ₹{net}। पुष्टि करें?",
-        "settlement": "{client} का कुल बकाया ₹{net} है। आप व्हाट्सएप बिल भेज सकते हैं।",
-        "repair_amount": "राशि स्पष्ट नहीं है। कृपया पीले बॉक्स में सही राशि भरें।",
-        "repair_client": "ग्राहक का नाम स्पष्ट नहीं है। कृपया सही ग्राहक चुनें।",
+        "noise": "माफ़ कीजिए जी, आवाज़ साफ़ नहीं आई। कृपया थोड़ा पास से आराम से दोबारा बोलें।",
+        "disambiguate": "जी, एक से ज़्यादा {name} मिले हैं। सही ग्राहक चुनें: {options}।",
+        "work_card": "जी बिल्कुल! नया काम कार्ड तैयार है: {client} के लिए {trade}, {rate} रुपये रोज़। क्या इसे पक्का सेव कर दूँ? हाँ बोलिए या हरा बटन दबाइए।",
+        "daily_log": "जी बिल्कुल! {client} का हिसाब लिख लिया है: {summary}। कुल {net} रुपये बनते हैं। क्या इसे पक्का सेव कर दूँ? हाँ बोलिए या हरा बटन दबाइए।",
+        "settlement": "{client} का कुल बकाया {net} रुपये है। आप अभी व्हाट्सएप पर बिल भेज सकते हैं।",
+        "repair_amount": "जी, राशि साफ़ नहीं हो पाई। कृपया पीले बॉक्स में सही राशि भर दें।",
+        "repair_client": "जी, ग्राहक का नाम स्पष्ट नहीं हुआ। कृपया पीले बॉक्स से सही ग्राहक चुनें।",
     },
     "ta": {
-        "noise": "குரல் தெளிவாக இல்லை. தயவுசெய்து மீண்டும் தெளிவாக பேசவும்.",
+        "noise": "மன்னிக்கவும், குரல் தெளிவாக இல்லை. தயவுசெய்து மீண்டும் மெதுவாகப் பேசுங்கள்.",
         "disambiguate": "{name} பெயரில் ஒன்றுக்கு மேற்பட்ட வாடிக்கையாளர்கள் உள்ளனர்: {options}. சரியானவரை தேர்ந்தெடுக்கவும்.",
-        "work_card": "புதிய வேலை அட்டை தயார்: {client} ({trade}), நாள் கூலி ₹{rate}. உறுதி செய்யவா?",
-        "daily_log": "{client} கணக்கு தயார்: {summary}. நிகர தொகை ₹{net}. உறுதி செய்யவும்.",
-        "settlement": "{client} நிலுவை தொகை ₹{net}. வாட்ஸ்அப் பில் அனுப்பலாம்.",
+        "work_card": "சரிங்க! புதிய வேலை அட்டை தயார்: {client}, {trade}, நாள் கூலி {rate} ரூபாய். சேமிக்கட்டுமா? ஆமாம் சொல்லுங்கள்.",
+        "daily_log": "சரிங்க! {client} கணக்கு எழுதிவிட்டேன்: {summary}. நிகர தொகை {net} ரூபாய். சேமிக்கட்டுமா?",
+        "settlement": "{client} அவர்களின் நிலுவை தொகை {net} ரூபாய். வாட்ஸ்அப்பில் பில் அனுப்பலாம்.",
         "repair_amount": "தொகை தெளிவாக இல்லை. மஞ்சள் பெட்டியில் சரியான தொகையை உள்ளிடவும்.",
         "repair_client": "வாடிக்கையாளர் பெயர் தெளிவாக இல்லை. சரியான வாடிக்கையாளரைத் தேர்ந்தெடுக்கவும்.",
     },
     "te": {
-        "noise": "వాయిస్ స్పష్టంగా లేదు. దయచేసి మళ్లీ స్పష్టంగా చెప్పండి.",
+        "noise": "క్షమించండి, వాయిస్ స్పష్టంగా వినిపించలేదు. దయచేసి మళ్లీ నెమ్మదిగా చెప్పండి.",
         "disambiguate": "{name} పేరుతో ఒకటి కంటే ఎక్కువ కార్డులు ఉన్నాయి: {options}. సరైనది ఎంచుకోండి.",
-        "work_card": "కొత్త పని కార్డు సిద్ధంగా ఉంది: {client} ({trade}), రోజుకు ₹{rate}. నిర్ధారించాలా?",
-        "daily_log": "{client} కోసం ఎంట్రీ సిద్ధం: {summary}. నికర మొత్తం ₹{net}. నిర్ధారించండి.",
-        "settlement": "{client} బాకీ మొత్తం ₹{net}. వాట్సాప్ బిల్లు పంపవచ్చు.",
-        "repair_amount": "మొత్తం స్పష్టంగా లేదు. దయచేసి పసుపు బాక్స్‌లో సరైన మొత్తం నమోదు చేయండి.",
+        "work_card": "సరే అండీ! కొత్త పని కార్డు సిద్ధం: {client}, {trade}, రోజుకు {rate} రూపాయలు. సేవ్ చేయమంటారా?",
+        "daily_log": "సరే అండీ! {client} లెక్క రాశాను: {summary}. మొత్తం {net} రూపాయలు. సేవ్ చేయమంటారా?",
+        "settlement": "{client} గారి బాకీ మొత్తం {net} రూపాయలు. వాట్సాప్ బిల్లు పంపవచ్చు.",
+        "repair_amount": "మొత్తం స్పష్టంగా లేదు. పసుపు బాక్స్‌లో సరైన మొత్తం నమోదు చేయండి.",
         "repair_client": "క్లయింట్ పేరు స్పష్టంగా లేదు. దయచేసి సరైన కార్డును ఎంచుకోండి.",
     },
     "mr": {
-        "noise": "आवाज स्पष्ट आला नाही. कृपया पुन्हा स्पष्ट बोला.",
+        "noise": "माफ करा जी, आवाज स्पष्ट आला नाही. कृपया पुन्हा शांतपणे बोला.",
         "disambiguate": "{name} नावाचे एकापेक्षा जास्त ग्राहक आहेत: {options}. योग्य ग्राहक निवडा.",
-        "work_card": "नवीन काम कार्ड तयार आहे: {client} ({trade}), रोज ₹{rate}. सेव्ह करायचे का?",
-        "daily_log": "{client} साठी नोंद तयार आहे: {summary}. एकूण नेट ₹{net}. पुष्टी करा.",
-        "settlement": "{client} ची एकूण बाकी ₹{net} आहे. तुम्ही व्हॉट्सॲप बिल पाठवू शकता.",
-        "repair_amount": "रक्कम स्पष्ट नाही. कृपया पिवळ्या बॉक्समध्ये योग्य रक्कम टाका.",
-        "repair_client": "ग्राहकाचे नाव स्पष्ट नाही. कृपया योग्य ग्राहक निवडा.",
+        "work_card": "नक्की जी! नवीन काम कार्ड तयार आहे: {client}, {trade}, रोज {rate} रुपये. सेव्ह करू का? हो म्हणा किंवा बटण दाबा.",
+        "daily_log": "नक्की जी! {client} यांचा हिशोब लिहिला आहे: {summary}. एकूण {net} रुपये होतात. सेव्ह करू का?",
+        "settlement": "{client} यांची एकूण बाकी {net} रुपये आहे. तुम्ही व्हॉट्सॲपवर बिल पाठवू शकता.",
+        "repair_amount": "रक्कम स्पष्ट झाली नाही. कृपया पिवळ्या बॉक्समध्ये योग्य रक्कम टाका.",
+        "repair_client": "ग्राहकाचे नाव स्पष्ट झाले नाही. कृपया योग्य ग्राहक निवडा.",
     },
     "kn": {
-        "noise": "ಧ್ವನಿ ಸ್ಪಷ್ಟವಾಗಿ ಕೇಳಿಸಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಮತ್ತೊಮ್ಮೆ ಸ್ಪಷ್ಟವಾಗಿ ಮಾತನಾಡಿ.",
+        "noise": "ಕ್ಷಮಿಸಿ, ಧ್ವನಿ ಸ್ಪಷ್ಟವಾಗಿ ಕೇಳಿಸಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಮತ್ತೊಮ್ಮೆ ನಿಧಾನವಾಗಿ ಮಾತನಾಡಿ.",
         "disambiguate": "{name} ಹೆಸರಿನಲ್ಲಿ ಒಂದಕ್ಕಿಂತ ಹೆಚ್ಚು ಗ್ರಾಹಕರಿದ್ದಾರೆ: {options}. ಸರಿಯಾದವರನ್ನು ಆಯ್ಕೆಮಾಡಿ.",
-        "work_card": "ಹೊಸ ಕೆಲಸದ ಕಾರ್ಡ್ ಸಿದ್ಧವಾಗಿದೆ: {client} ({trade}), ದಿನಕ್ಕೆ ₹{rate}. ಖಚಿತಪಡಿಸಿ.",
-        "daily_log": "{client} ಖಾತೆ ಸಿದ್ಧವಾಗಿದೆ: {summary}. ನಿವ್ವಳ ಮೊತ್ತ ₹{net}. ದೃಢೀಕರಿಸಿ.",
-        "settlement": "{client} ಬಾಕಿ ಮೊತ್ತ ₹{net}. ವಾಟ್ಸಾಪ್ ಬಿಲ್ ಕಳುಹಿಸಬಹುದು.",
+        "work_card": "ಸರಿ! ಹೊಸ ಕೆಲಸದ ಕಾರ್ಡ್ ಸಿದ್ಧವಾಗಿದೆ: {client}, {trade}, ದಿನಕ್ಕೆ {rate} ರೂಪಾಯಿ. ಸೇವ್ ಮಾಡಲೇ?",
+        "daily_log": "ಸರಿ! {client} ಲೆಕ್ಕ ಬರೆದಿದ್ದೇನೆ: {summary}. ಒಟ್ಟು {net} ರೂಪಾಯಿ. ದೃಢೀಕರಿಸಿ.",
+        "settlement": "{client} ಬಾಕಿ ಮೊತ್ತ {net} ರೂಪಾಯಿ. ವಾಟ್ಸಾಪ್ ಬಿಲ್ ಕಳುಹಿಸಬಹುದು.",
         "repair_amount": "ಮೊತ್ತ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ. ಹಳದಿ ಬಾಕ್ಸ್‌ನಲ್ಲಿ ಸರಿಯಾದ ಮೊತ್ತವನ್ನು ನಮೂದಿಸಿ.",
         "repair_client": "ಗ್ರಾಹಕರ ಹೆಸರು ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ. ದಯವಿಟ್ಟು ಗ್ರಾಹಕರನ್ನು ಆಯ್ಕೆಮಾಡಿ.",
     },
     "bn": {
-        "noise": "কথা স্পষ্ট শোনা যায়নি। অনুগ্রহ করে আবার স্পষ্ট করে বলুন।",
+        "noise": "ক্ষমা করবেন, কথা স্পষ্ট শোনা যায়নি। অনুগ্রহ করে আবার ধীরে বলুন।",
         "disambiguate": "{name} নামে একাধিক ক্লায়েন্ট আছেন: {options}। সঠিক ক্লায়েন্ট বেছে নিন।",
-        "work_card": "নতুন কাজের কার্ড তৈরি: {client} ({trade}), দৈনিক ₹{rate}। কনফার্ম করবেন?",
-        "daily_log": "{client}-এর হিসাব তৈরি: {summary}। মোট নিট ₹{net}। কনফার্ম করুন।",
-        "settlement": "{client}-এর মোট পাওনা ₹{net}। হোয়াটসঅ্যাপ বিল পাঠাতে পারেন।",
+        "work_card": "অবশ্যই! নতুন কাজের কার্ড তৈরি: {client}, {trade}, দৈনিক {rate} টাকা। সেভ করব কি?",
+        "daily_log": "অবশ্যই! {client}-এর হিসাব লিখে নিয়েছি: {summary}। মোট {net} টাকা হয়েছে। সেভ করব কি?",
+        "settlement": "{client}-এর মোট পাওনা {net} টাকা। হোয়াটসঅ্যাপে বিল পাঠাতে পারেন।",
         "repair_amount": "টাকার পরিমাণ স্পষ্ট নয়। অনুগ্রহ করে হলুদ ঘরে সঠিক পরিমাণ লিখুন।",
         "repair_client": "ক্লায়েন্টের নাম স্পষ্ট নয়। সঠিক কার্ড বেছে নিন।",
     },
     "gu": {
-        "noise": "અવાજ સ્પષ્ટ આવ્યો નથી. કૃપા કરીને ફરીથી સ્પષ્ટ બોલો.",
+        "noise": "માફ કરજો, અવાજ સ્પષ્ટ આવ્યો નથી. કૃપા કરીને ફરીથી શાંતિથી બોલો.",
         "disambiguate": "{name} નામના એકથી વધુ ગ્રાહકો છે: {options}. સાચો ગ્રાહક પસંદ કરો.",
-        "work_card": "નવું કામ કાર્ડ તૈયાર છે: {client} ({trade}), રોજ ₹{rate}. કન્ફર્મ કરીએ?",
-        "daily_log": "{client} માટે એન્ટ્રી તૈયાર છે: {summary}. કુલ નેટ ₹{net}. કન્ફર્મ કરો.",
-        "settlement": "{client} ની કુલ બાકી રકમ ₹{net} છે. વોટ્સએપ બિલ મોકલી શકો છો.",
+        "work_card": "ચોક્કસ! નવું કામ કાર્ડ તૈયાર છે: {client}, {trade}, રોજના {rate} રૂપિયા. સેવ કરું?",
+        "daily_log": "ચોક્કસ! {client} નો હિસાબ લખી લીધો છે: {summary}. કુલ {net} રૂપિયા થાય છે. સેવ કરું?",
+        "settlement": "{client} ની કુલ બાકી રકમ {net} રૂપિયા છે. વોટ્સએપ બિલ મોકલી શકો છો.",
         "repair_amount": "રકમ સ્પષ્ટ નથી. કૃપા કરીને પીળા બોક્સમાં સાચી રકમ લખો.",
         "repair_client": "ગ્રાહકનું નામ સ્પષ્ટ નથી. કૃપા કરીને યોગ્ય ગ્રાહક પસંદ કરો.",
     },
     "ml": {
-        "noise": "ശബ്ദം വ്യക്തമല്ല. ദയവായി വീണ്ടും വ്യക്തമായി പറയുക.",
+        "noise": "ക്ഷമിക്കണം, ശബ്ദം വ്യക്തമായില്ല. ദയവായി വീണ്ടും സാവധാനം പറയുക.",
         "disambiguate": "{name} എന്ന പേരിൽ ഒന്നിലധികം ക്ലയന്റുകൾ ഉണ്ട്: {options}. ശരിയായ ആളെ തിരഞ്ഞെടുക്കുക.",
-        "work_card": "പുതിയ ജോലി കാർഡ് തയ്യാറാണ്: {client} ({trade}), ദിവസം ₹{rate}. സ്ഥിരീകരിക്കണോ?",
-        "daily_log": "{client} എൻട്രി തയ്യാർ: {summary}. ആകെ തുക ₹{net}. സ്ഥിരീകരിക്കുക.",
-        "settlement": "{client} ബാക്കി തുക ₹{net} ആണ്. വാട്ട്സ്ആപ്പ് ബിൽ അയക്കാം.",
+        "work_card": "തീർച്ചയായും! പുതിയ ജോലി കാർഡ് തയ്യാറാണ്: {client}, {trade}, ദിവസം {rate} രൂപ. സേവ് ചെയ്യട്ടെ?",
+        "daily_log": "തീർച്ചയായും! {client} കണക്ക് എഴുതിയിട്ടുണ്ട്: {summary}. ആകെ {net} രൂപ. സേവ് ചെയ്യട്ടെ?",
+        "settlement": "{client} ബാക്കി തുക {net} രൂപയാണ്. വാട്ട്സ്ആപ്പിൽ ബിൽ അയക്കാം.",
         "repair_amount": "തുക വ്യക്തമല്ല. ദയവായി മഞ്ഞ ബോക്സിൽ ശരിയായ തുക നൽകുക.",
         "repair_client": "ക്ലയന്റിന്റെ പേര് വ്യക്തമല്ല. ശരിയായ കാർഡ് തിരഞ്ഞെടുക്കുക.",
     },
     "en": {
-        "noise": "Sorry, I didn't catch that clearly. Please speak a little slower and try again.",
-        "disambiguate": "I found multiple clients matching {name}: {options}. Tap the right one.",
-        "work_card": "New Work Card ready: {client} ({trade}) at ₹{rate}/day, {payout} payout. Please confirm.",
-        "daily_log": "Entry ready for {client}: {summary}. Net balance ₹{net}. Tap Confirm to save.",
-        "settlement": "{client} owes ₹{net} ({days} days work, ₹{parts} parts, ₹{adv} advance). Ready to send on WhatsApp.",
-        "repair_amount": "The amount for {client} was unclear. Please tap the amber field to fix it.",
-        "repair_client": "Could not identify the client. Please pick a Work Card in the amber field.",
+        "noise": "Sorry, I didn't catch that clearly. Please speak a little closer and try again.",
+        "disambiguate": "I found more than one {name}: {options}. Please tap the right client.",
+        "work_card": "Got it! New Work Card ready for {client} ({trade}) at {rate} rupees per day, {payout} payout. Shall I save this? Say yes or tap Confirm.",
+        "daily_log": "Got it! I have drafted today's entry for {client}: {summary}. Total comes to {net} rupees. Shall I save this? Say yes or tap Confirm.",
+        "settlement": "{client} has a total pending balance of {net} rupees for {days} days of work, {parts} rupees in parts, minus {adv} rupees advance. Ready to share on WhatsApp.",
+        "repair_amount": "The amount for {client} was unclear. Please tap the highlighted amber box to fix it.",
+        "repair_client": "I couldn't catch the client's name. Please select a Work Card from the highlighted box.",
     },
 }
 
@@ -893,17 +910,46 @@ def _get_templates(lang: str) -> Dict[str, str]:
     return READBACK_TEMPLATES.get(lang, READBACK_TEMPLATES["hinglish"])
 
 
-def _summarize_items_for_speech(items: List[LedgerItemDraft]) -> str:
+def _summarize_items_for_speech(items: List[LedgerItemDraft], language: str = "hinglish") -> str:
     parts_str: List[str] = []
     for it in items:
-        if it.entry_type == "earning":
-            parts_str.append(f"+₹{_format_num(it.amount)} earning")
-        elif it.entry_type == "advance":
-            parts_str.append(f"-₹{_format_num(it.amount)} advance")
-        elif it.entry_type == "parts":
-            parts_str.append(f"+₹{_format_num(it.amount)} {it.note or 'parts'}")
-        elif it.entry_type == "payment":
-            parts_str.append(f"-₹{_format_num(it.amount)} paid")
+        amt = _format_num(it.amount)
+        if language == "hi":
+            if it.entry_type == "earning":
+                parts_str.append(f"{amt} रुपये कमाई")
+            elif it.entry_type == "advance":
+                parts_str.append(f"{amt} रुपये खर्ची घटाकर")
+            elif it.entry_type == "parts":
+                parts_str.append(f"{amt} रुपये {it.note or 'सामान'}")
+            elif it.entry_type == "payment":
+                parts_str.append(f"{amt} रुपये भुगतान")
+        elif language == "hinglish":
+            if it.entry_type == "earning":
+                parts_str.append(f"{amt} rupaye kamaai")
+            elif it.entry_type == "advance":
+                parts_str.append(f"{amt} rupaye kharchi")
+            elif it.entry_type == "parts":
+                parts_str.append(f"{amt} rupaye {it.note or 'samaan'}")
+            elif it.entry_type == "payment":
+                parts_str.append(f"{amt} rupaye jama")
+        elif language == "en":
+            if it.entry_type == "earning":
+                parts_str.append(f"{amt} rupees earned")
+            elif it.entry_type == "advance":
+                parts_str.append(f"{amt} rupees advance")
+            elif it.entry_type == "parts":
+                parts_str.append(f"{amt} rupees for {it.note or 'parts'}")
+            elif it.entry_type == "payment":
+                parts_str.append(f"{amt} rupees paid")
+        else:
+            if it.entry_type == "earning":
+                parts_str.append(f"{amt} earning")
+            elif it.entry_type == "advance":
+                parts_str.append(f"{amt} advance")
+            elif it.entry_type == "parts":
+                parts_str.append(f"{amt} {it.note or 'parts'}")
+            elif it.entry_type == "payment":
+                parts_str.append(f"{amt} paid")
     return ", ".join(parts_str)
 
 
@@ -932,7 +978,7 @@ def parse_voice_command(
         )
 
     normalized = normalize_indian_numbers(transcript)
-    corrected = apply_self_corrections(normalized)
+    corrected, corrections = extract_self_corrections(normalized)
     lower = corrected.lower()
 
     matched_cards = match_work_cards(corrected, cards)
@@ -1128,7 +1174,7 @@ def parse_voice_command(
     else:
         readback = tpl["daily_log"].format(
             client=client_name,
-            summary=_summarize_items_for_speech(items),
+            summary=_summarize_items_for_speech(items, language),
             net=_format_num(net_preview),
         )
 
@@ -1142,5 +1188,6 @@ def parse_voice_command(
         uncertain_field=uncertain_field,  # type: ignore[arg-type]
         readback_text=readback,
         normalized_transcript=corrected,
+        corrections=corrections,
         engine=engine,
     )

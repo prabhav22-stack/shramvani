@@ -1,0 +1,10 @@
+{
+  "name": "ShramVani — Digital Bahi-Khata",
+  "short_name": "ShramVani",
+  "description": "Voice-first work, wage & financial companion for India's workforce.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F4EE",
+  "theme_color": "#0E3A35",
+  "orientation": "portrait"
+}
