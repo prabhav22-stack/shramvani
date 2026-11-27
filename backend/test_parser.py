@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+# Ensure backend directory is importable
+BACKEND_DIR = Path(__file__).resolve().parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+import database  # noqa: E402
+from bank_analyzer import analyze_bank_sms  # noqa: E402
+from models import ClientDueSummary, WorkCardOut  # noqa: E402
+from parser import apply_self_corrections, normalize_indian_numbers, parse_voice_command  # noqa: E402
+
+
+@pytest.fixture()
+def sample_cards() -> list[WorkCardOut]:
+    return [
+        WorkCardOut(
+            id=1,
+            client_name="Ramesh ji",
+            trade="Painting",
+            daily_rate=650.0,
+            leave_rule="Sunday chhutti",
+            payout_cycle="Saturday",
+            phone="+919876543210",
+            created_at="2026-01-01 10:00:00",
+        ),
+        WorkCardOut(
+            id=2,
+            client_name="Sharma Electronics",
+            trade="Electrical",
+            daily_rate=800.0,
+            leave_rule="None",
+            payout_cycle="Per job",
+            phone="+919811223344",
+            created_at="2026-01-01 10:00:00",
+        ),
+        WorkCardOut(
+            id=3,
+            client_name="Sharma ji (Flat 302)",
+            trade="Plumbing",
+            daily_rate=700.0,
+            leave_rule="None",
+            payout_cycle="Monthly",
+            phone="+919822334455",
+            created_at="2026-01-01 10:00:00",
+        ),
+    ]
+
+
+def test_indian_spoken_numbers_and_fractions():
+    assert "1.5" in normalize_indian_numbers("dedh din")
+    assert "2.5" in normalize_indian_numbers("dhai din")
+    assert "0.5" in normalize_indian_numbers("aadha din")
+    assert "650" in normalize_indian_numbers("saade cheh sau")
+    assert "750" in normalize_indian_numbers("saade saat sau roz")
+    assert "450" in normalize_indian_numbers("saade chaar sau")
+    assert "3.5" in normalize_indian_numbers("saade teen")
+    assert "1750" in normalize_indian_numbers("paune do hazaar")
+    assert "475" in normalize_indian_numbers("paune paanch sau")
+    assert "280" in normalize_indian_numbers("do sau assi")
+    assert "500" in normalize_indian_numbers("paanch sau")
+
+
+def test_mid_sentence_self_correction():
+    normalized = normalize_indian_numbers("500... nahi 600 kharchi liya")
+    corrected = apply_self_corrections(normalized)
+    assert "600 kharchi liya" in corrected
+    assert "500" not in corrected
+
+    norm2 = normalize_indian_numbers("dedh... sorry dhai din kaam")
+    corr2 = apply_self_corrections(norm2)
+    assert "2.5" in corr2
+    assert "1.5" not in corr2
+
+
+def test_multi_intent_with_self_correction(sample_cards):
+    transcript = "Aaj Ramesh ji ke yahan dedh din kaam, 500... nahi 600 kharchi liya, aur 280 ka brush kharida"
+    res = parse_voice_command(transcript, "hinglish", sample_cards)
+
+    assert res.status == "parsed"
+    assert res.intent == "daily_log"
+    assert res.matched_card is not None
+    assert res.matched_card.client_name == "Ramesh ji"
+    assert len(res.items) == 3
+
+    earning = next(i for i in res.items if i.entry_type == "earning")
+    advance = next(i for i in res.items if i.entry_type == "advance")
+    parts = next(i for i in res.items if i.entry_type == "parts")
+
+    assert earning.days == 1.5
+    assert earning.amount == 975.0  # 1.5 * 650
+    assert advance.amount == 600.0
+    assert parts.amount == 280.0
+    assert "Brush" in parts.note
+    assert res.net_balance_preview == 655.0  # 975 + 280 - 600
+
+
+def test_create_work_card_intent(sample_cards):
+    transcript = "Verma ji ke ghar plumbing ka kaam, saade saat sau roz, Sunday chhutti, Saturday payment"
+    res = parse_voice_command(transcript, "hinglish", sample_cards)
+
+    assert res.status == "parsed"
+    assert res.intent == "create_work_card"
+    assert res.work_card_draft is not None
+    assert "Verma" in res.work_card_draft.client_name
+    assert res.work_card_draft.trade == "Plumbing"
+    assert res.work_card_draft.daily_rate == 750.0
+    assert "Sunday" in res.work_card_draft.leave_rule
+    assert res.work_card_draft.payout_cycle == "Saturday"
+
+
+def test_duplicate_client_disambiguation(sample_cards):
+    transcript = "Sharma ji ke yahan aaj full day aur 300 advance liya"
+    res = parse_voice_command(transcript, "hinglish", sample_cards)
+
+    assert res.status == "needs_disambiguation"
+    assert len(res.candidates) == 2
+    names = {c.client_name for c in res.candidates}
+    assert "Sharma Electronics" in names
+    assert "Sharma ji (Flat 302)" in names
+
+    elec = next(c for c in res.candidates if c.client_name == "Sharma Electronics")
+    flat = next(c for c in res.candidates if c.client_name == "Sharma ji (Flat 302)")
+    assert elec.net_balance_preview == 500.0  # 800 - 300
+    assert flat.net_balance_preview == 400.0  # 700 - 300
+
+
+def test_noise_and_empty_retry(sample_cards):
+    for bad in ("", "   ", "...", "uh", "hmm"):
+        res = parse_voice_command(bad, "hi", sample_cards)
+        assert res.status == "noise_retry"
+        assert res.intent == "unclear_noise"
+        assert len(res.readback_text) > 5
+
+
+def test_upi_collect_scam_and_mab_translation():
+    dues = [
+        ClientDueSummary(
+            card_id=1,
+            client_name="Ramesh ji",
+            trade="Painting",
+            daily_rate=650.0,
+            leave_rule="Sunday chhutti",
+            payout_cycle="Saturday",
+            phone="",
+            total_days=1.0,
+            total_earnings=650.0,
+            total_parts=180.0,
+            total_advances=200.0,
+            total_payments=0.0,
+            net_pending=630.0,
+            entries=[],
+        )
+    ]
+
+    scam_sms = "You have received a UPI Collect Request of Rs. 4,500 from KYC-Verify. Enter UPI PIN to receive cashback."
+    scam_res = analyze_bank_sms(scam_sms, "hinglish", dues)
+    assert scam_res["is_scam"] is True
+    assert scam_res["category"] == "scam"
+    assert "UPI PIN" in str(scam_res["plain_summary"])
+
+    mab_sms = "SBI: A/c X4821 debited by Rs. 177.00 towards MAB Penalty / Min Bal Chrg."
+    mab_res = analyze_bank_sms(mab_sms, "hinglish", dues)
+    assert mab_res["is_scam"] is False
+    assert mab_res["category"] == "charge"
+    assert "177" in str(mab_res["plain_summary"])
+
+    credit_sms = "Rs. 630.00 credited to your A/c via UPI/CR from Ramesh."
+    credit_res = analyze_bank_sms(credit_sms, "hinglish", dues)
+    assert credit_res["is_scam"] is False
+    assert credit_res["category"] == "credit"
+    assert credit_res["matched_card_id"] == 1
+    assert credit_res["matched_client_name"] == "Ramesh ji"
+
+
+def test_db_init_and_reset(tmp_path):
+    db_file = str(tmp_path / "test_shramvani.db")
+    database.init_db(db_file)
+    with database.db_session(db_file) as conn:
+        cards = conn.execute("SELECT COUNT(*) FROM work_cards").fetchone()[0]
+        entries = conn.execute("SELECT COUNT(*) FROM ledger_entries").fetchone()[0]
+        assert cards == 3
+        assert entries == 4
+
+    database.reset_db(db_file)
+    with database.db_session(db_file) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM work_cards").fetchone()[0] == 3

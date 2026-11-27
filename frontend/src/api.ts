@@ -1,0 +1,71 @@
+import {
+  BankAlert,
+  DuesResponse,
+  HealthStatus,
+  LedgerEntry,
+  LedgerItemDraft,
+  VoiceParseResponse,
+  WorkCard,
+  WorkCardCreate,
+} from "./types";
+
+async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: {
+      "Content-Type": "application/json",
+    },
+    ...options,
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(errText || `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  health: () => request<HealthStatus>("/api/health"),
+
+  listWorkCards: () => request<WorkCard[]>("/api/work-cards"),
+
+  createWorkCard: (payload: WorkCardCreate) =>
+    request<WorkCard>("/api/work-cards", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listLedger: () => request<LedgerEntry[]>("/api/ledger"),
+
+  confirmLedger: (payload: { items: LedgerItemDraft[]; work_card?: WorkCardCreate | null }) =>
+    request<{ ok: boolean; work_card: WorkCard | null; entries: LedgerEntry[] }>("/api/ledger/confirm", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  parseVoice: (payload: { transcript: string; language: string; active_tab: string }) =>
+    request<VoiceParseResponse>("/api/voice/parse", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getDues: () => request<DuesResponse>("/api/dues"),
+
+  markDuePaid: (cardId: number, payload: { amount?: number; note?: string }) =>
+    request<{ ok: boolean; entry: LedgerEntry }>(`/api/dues/${cardId}/mark-paid`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listBankAlerts: () => request<BankAlert[]>("/api/bank/alerts"),
+
+  analyzeBankSms: (payload: { sms_text: string; question?: string; language: string }) =>
+    request<BankAlert>("/api/bank/analyze", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  resetDemo: () =>
+    request<{ ok: boolean; message: string }>("/api/demo/reset", {
+      method: "POST",
+    }),
+};

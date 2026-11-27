@@ -1,0 +1,11 @@
+services:
+  shramvani:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      # Optional: leave unset to run cleanly on the deterministic Local Voice Engine
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    restart: unless-stopped
