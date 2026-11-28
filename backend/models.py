@@ -103,9 +103,19 @@ class SelfCorrectionItem(BaseModel):
     corrected: float
 
 
+class WorkerProfileModel(BaseModel):
+    name: str = ""
+    trade: str = "Karigar"
+    upi_id: str = "rajesh@upi"
+
+
 class VoiceParseResponse(BaseModel):
-    status: Literal["parsed", "needs_disambiguation", "noise_retry", "settlement"]
-    intent: Literal["create_work_card", "daily_log", "settlement_request", "unclear_noise"]
+    status: Literal["parsed", "needs_disambiguation", "noise_retry", "settlement", "query"]
+    intent: Literal["create_work_card", "daily_log", "settlement_request", "unclear_noise", "query"]
+    query_type: Optional[Literal["client_due", "earnings_summary"]] = None
+    card_id: Optional[int] = None
+    query_amount: Optional[float] = None
+    summary_text: Optional[str] = None
     work_card_draft: Optional[WorkCardCreate] = None
     items: List[LedgerItemDraft] = Field(default_factory=list)
     candidates: List[DisambiguationCandidate] = Field(default_factory=list)

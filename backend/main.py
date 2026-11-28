@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List
@@ -31,13 +33,25 @@ from models import (
     VoiceParseResponse,
     WorkCardCreate,
     WorkCardOut,
+    WorkerProfileModel,
 )
 from parser import parse_voice_command
-from tts_engine import synthesize_speech
+from tts_engine import prewarm_tts_cache, synthesize_speech
 
 init_db()
 
-app = FastAPI(title="ShramVani API", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.create_task(prewarm_tts_cache())
+    try:
+        yield
+    finally:
+        if not task.done():
+            task.cancel()
+
+
+app = FastAPI(title="ShramVani API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -222,6 +236,19 @@ def confirm_ledger(payload: LedgerConfirmRequest) -> Dict[str, object]:
     return {"ok": True, "work_card": created_card, "entries": created_entries}
 
 
+def _fetch_today_earnings() -> float:
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT COALESCE(SUM(amount), 0.0) AS total
+            FROM ledger_entries
+            WHERE entry_type = 'earning'
+              AND date(created_at) = date('now', 'localtime')
+            """
+        ).fetchone()
+        return float(row["total"]) if row else 0.0
+
+
 @app.post("/api/voice/parse", response_model=VoiceParseResponse)
 def voice_parse(payload: VoiceParseRequest) -> VoiceParseResponse:
     cards = _fetch_work_cards()
@@ -232,7 +259,39 @@ def voice_parse(payload: VoiceParseRequest) -> VoiceParseResponse:
         language=payload.language,
         cards=cards,
         dues_by_card=dues_map,
+        today_earnings=_fetch_today_earnings(),
     )
+
+
+@app.get("/api/profile", response_model=WorkerProfileModel)
+def get_profile() -> WorkerProfileModel:
+    with db_session() as conn:
+        row = conn.execute("SELECT name, trade, upi_id FROM worker_profile WHERE id = 1").fetchone()
+        if not row:
+            return WorkerProfileModel()
+        return WorkerProfileModel(**dict(row))
+
+
+@app.post("/api/profile", response_model=WorkerProfileModel)
+def save_profile(payload: WorkerProfileModel) -> WorkerProfileModel:
+    cleaned = WorkerProfileModel(
+        name=payload.name.strip(),
+        trade=payload.trade.strip() or "Karigar",
+        upi_id=payload.upi_id.strip() or "rajesh@upi",
+    )
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO worker_profile (id, name, trade, upi_id)
+            VALUES (1, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                trade = excluded.trade,
+                upi_id = excluded.upi_id
+            """,
+            (cleaned.name, cleaned.trade, cleaned.upi_id),
+        )
+    return cleaned
 
 
 @app.get("/api/dues", response_model=DuesResponse)

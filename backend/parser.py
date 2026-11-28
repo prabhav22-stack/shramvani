@@ -536,6 +536,51 @@ CREATE_CARD_KEYWORDS = (
     "kelsa",
 )
 
+QUERY_TRIGGER_WORDS = (
+    "kitna",
+    "baaki",
+    "hisaab",
+    "total",
+    "balance",
+    "bacha",
+    "kamaya",
+    "aaj",
+    "mahine",
+    "due",
+    "pending",
+    "कितना",
+    "बाकी",
+    "हिसाब",
+    "आज",
+)
+
+QUERY_QUESTION_WORDS = (
+    "kitna",
+    "baaki",
+    "balance",
+    "bacha",
+    "kamaya",
+    "due",
+    "pending",
+    "total",
+    "mahine",
+    "earned",
+    "hisaab hai",
+    "hisaab bata",
+    "hisaab batao",
+)
+
+SETTLEMENT_ACTION_CUES = (
+    "bill",
+    "reminder",
+    "bhejo",
+    "dikhao",
+    "banao",
+    "whatsapp",
+    "send",
+    "receipt",
+)
+
 HONORIFICS = {"ji", "jee", "bhai", "sir", "madam", "uncle", "aunty", "anna", "garu", "gaaru", "dada"}
 
 
@@ -1231,10 +1276,11 @@ def parse_voice_command(
     language: str,
     cards: List[WorkCardOut],
     dues_by_card: Optional[Dict[int, ClientDueSummary]] = None,
+    today_earnings: Optional[float] = None,
 ) -> VoiceParseResponse:
     """
     Deterministic offline Indian-language & code-mix voice parser.
-    Supports spoken numbers/fractions, self-corrections, multi-intent splitting,
+    Supports query intent, spoken numbers/fractions, self-corrections, multi-intent splitting,
     duplicate client disambiguation, noise gating, and localized spoken readback.
     """
     api_key_set = bool(os.environ.get("GEMINI_API_KEY", "").strip())
@@ -1257,6 +1303,137 @@ def parse_voice_command(
     lower = corrected.lower()
 
     matched_cards = match_work_cards(corrected, cards)
+
+    # 0. Voice Query Intent check (e.g., "Sharma ji ka kitna baaki hai?", "Aaj kitna kamaya?")
+    has_query_cue = any(
+        re.search(rf"\b{re.escape(k)}\b", lower) if k.isascii() else (k in lower)
+        for k in QUERY_QUESTION_WORDS
+    )
+    has_settlement_action = any(
+        re.search(rf"\b{re.escape(k)}\b", lower) for k in SETTLEMENT_ACTION_CUES
+    )
+    has_log_or_card_cue = any(
+        re.search(rf"\b{re.escape(k)}\b", lower)
+        for k in (
+            "kaam", "kam", "kharchi", "advance", "kharida", "samaan", "payment",
+            "roz", "chhutti", "overtime", "full day", "half day", "ghante",
+            "mil gaya", "de diya",
+        )
+    ) or bool(re.search(r"\b\d+(?:\.\d+)?\b", corrected))
+
+    if has_query_cue and not has_settlement_action and not has_log_or_card_cue:
+        # 0A. Client Due Query (with duplicate client disambiguation)
+        if len(matched_cards) > 1:
+            candidates = []
+            for c in matched_cards:
+                due = dues_by_card.get(c.id) if dues_by_card else None
+                candidates.append(
+                    DisambiguationCandidate(
+                        card_id=c.id,
+                        client_name=c.client_name,
+                        trade=c.trade,
+                        daily_rate=c.daily_rate,
+                        items=[],
+                        net_balance_preview=due.net_pending if due else 0.0,
+                    )
+                )
+            opts = " ya ".join(c.client_name for c in matched_cards)
+            rb_dis = tpl["disambiguate"].format(name="client", options=opts)
+            sp_dis = (
+                READBACK_TEMPLATES["hi"]["disambiguate"].format(name="ग्राहक", options=opts)
+                if language == "hinglish"
+                else rb_dis
+            )
+            return VoiceParseResponse(
+                status="needs_disambiguation",
+                intent="query",
+                query_type="client_due",
+                candidates=candidates,
+                readback_text=rb_dis,
+                speech_text=sp_dis,
+                raw_transcript=transcript.strip(),
+                normalized_transcript=corrected,
+                engine=engine,
+            )
+
+        if len(matched_cards) == 1:
+            target = matched_cards[0]
+            due = dues_by_card.get(target.id) if dues_by_card else None
+            amt = round(due.net_pending, 2) if due else 0.0
+            amt_txt = _format_num(amt)
+            if language == "en":
+                summary_txt = f"{target.client_name} has ₹{amt_txt} pending."
+                speech_txt = f"{target.client_name} has a pending balance of {amt_txt} rupees."
+            elif language == "hinglish":
+                summary_txt = f"{target.client_name} ka kul ₹{amt_txt} baaki hai."
+                speech_txt = f"{target.client_name} का कुल {amt_txt} रुपये बाकी है।"
+            else:
+                summary_txt = f"{target.client_name} का कुल ₹{amt_txt} बाकी है।"
+                speech_txt = f"{target.client_name} का कुल {amt_txt} रुपये बाकी है।"
+
+            return VoiceParseResponse(
+                status="query",
+                intent="query",
+                query_type="client_due",
+                card_id=target.id,
+                matched_card=target,
+                query_amount=amt,
+                net_balance_preview=amt,
+                summary_text=summary_txt,
+                readback_text=summary_txt,
+                speech_text=speech_txt,
+                raw_transcript=transcript.strip(),
+                normalized_transcript=corrected,
+                engine=engine,
+            )
+
+        # 0B. Global Earnings Summary or Total Pending Query
+        asks_earnings = any(w in lower for w in ("kamaya", "earned", "earning", "mahine", "month", "aaj")) and not any(
+            w in lower for w in ("baaki", "pending", "due", "bacha")
+        )
+        all_dues = list(dues_by_card.values()) if dues_by_card else []
+        if asks_earnings:
+            if today_earnings is not None and "mahine" not in lower and "month" not in lower:
+                amt = round(float(today_earnings), 2)
+            else:
+                amt = round(sum(d.total_earnings for d in all_dues), 2)
+            amt_txt = _format_num(amt)
+            if language == "en":
+                summary_txt = f"You have earned ₹{amt_txt}."
+                speech_txt = f"You have earned {amt_txt} rupees."
+            elif language == "hinglish":
+                summary_txt = f"Aapne kul ₹{amt_txt} kamaya hai."
+                speech_txt = f"आपने कुल {amt_txt} रुपये कमाया है।"
+            else:
+                summary_txt = f"आपने कुल ₹{amt_txt} कमाया है।"
+                speech_txt = f"आपने कुल {amt_txt} रुपये कमाया है।"
+        else:
+            amt = round(sum(max(0.0, d.net_pending) for d in all_dues), 2)
+            amt_txt = _format_num(amt)
+            if language == "en":
+                summary_txt = f"Total pending dues across all clients: ₹{amt_txt}."
+                speech_txt = f"Your total pending dues across all clients are {amt_txt} rupees."
+            elif language == "hinglish":
+                summary_txt = f"Sabhi clients ka kul ₹{amt_txt} baaki lena hai."
+                speech_txt = f"सभी ग्राहकों से कुल {amt_txt} रुपये बाकी लेना है।"
+            else:
+                summary_txt = f"सभी ग्राहकों से कुल ₹{amt_txt} बाकी लेना है।"
+                speech_txt = f"सभी ग्राहकों से कुल {amt_txt} रुपये बाकी लेना है।"
+
+        return VoiceParseResponse(
+            status="query",
+            intent="query",
+            query_type="earnings_summary",
+            card_id=None,
+            query_amount=amt,
+            net_balance_preview=amt,
+            summary_text=summary_txt,
+            readback_text=summary_txt,
+            speech_text=speech_txt,
+            raw_transcript=transcript.strip(),
+            normalized_transcript=corrected,
+            engine=engine,
+        )
 
     # 1. Settlement request check
     is_settlement = any(

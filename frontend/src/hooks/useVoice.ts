@@ -158,14 +158,18 @@ export function useVoice({
     (
       text: string,
       overrideLang?: LanguageCode,
-      opts?: { urgent?: boolean }
+      opts?: { urgent?: boolean; onDone?: () => void }
     ) => {
-      if (!text.trim()) return;
+      if (!text.trim()) {
+        opts?.onDone?.();
+        return;
+      }
       unlockSpeechAudio(audioElRef.current);
       setLastSpokenText(text);
       stopSpeaking();
       if (muted) {
         setIsSpeaking(false);
+        opts?.onDone?.();
         return;
       }
 
@@ -179,6 +183,7 @@ export function useVoice({
         onDone: () => {
           setIsSpeaking(false);
           speakSessionRef.current = null;
+          opts?.onDone?.();
         },
       });
     },
@@ -195,46 +200,48 @@ export function useVoice({
     }
   }, [isSpeaking, lastSpokenText, speak, stopSpeaking]);
 
-  const startListening = useCallback(() => {
-    unlockSpeechAudio(audioElRef.current);
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      onSpeechError?.("__MIC_UNSUPPORTED__");
-      return;
-    }
+  const startListening = useCallback(
+    (customTimeoutMs?: number) => {
+      const effectiveTimeout = customTimeoutMs ?? silenceTimeoutMs;
+      unlockSpeechAudio(audioElRef.current);
+      const Ctor = getSpeechRecognitionCtor();
+      if (!Ctor) {
+        onSpeechError?.("__MIC_UNSUPPORTED__");
+        return;
+      }
 
-    // Echo guard: stop any active TTS and wait 120ms before opening mic
-    stopSpeaking();
-    clearTimers();
-    transcriptBufferRef.current = "";
-    hasSubmittedRef.current = false;
-    setInterimText("");
-    setSilenceRemainingMs(silenceTimeoutMs);
-    playMicStart(muted);
+      // Echo guard: stop any active TTS and wait 120ms before opening mic
+      stopSpeaking();
+      clearTimers();
+      transcriptBufferRef.current = "";
+      hasSubmittedRef.current = false;
+      setInterimText("");
+      setSilenceRemainingMs(effectiveTimeout);
+      playMicStart(muted);
 
-    startDelayRef.current = window.setTimeout(() => {
-      const recognition = new Ctor();
-      const meta = getLanguageMeta(language);
-      recognition.lang = meta.sttLocale;
-      recognition.continuous = true;
-      recognition.interimResults = true;
+      startDelayRef.current = window.setTimeout(() => {
+        const recognition = new Ctor();
+        const meta = getLanguageMeta(language);
+        recognition.lang = meta.sttLocale;
+        recognition.continuous = true;
+        recognition.interimResults = true;
 
-      const resetSilenceTimer = () => {
-        if (silenceTimerRef.current !== null) window.clearTimeout(silenceTimerRef.current);
-        if (countdownIntervalRef.current !== null) window.clearInterval(countdownIntervalRef.current);
+        const resetSilenceTimer = () => {
+          if (silenceTimerRef.current !== null) window.clearTimeout(silenceTimerRef.current);
+          if (countdownIntervalRef.current !== null) window.clearInterval(countdownIntervalRef.current);
 
-        const deadline = Date.now() + silenceTimeoutMs;
-        setSilenceRemainingMs(silenceTimeoutMs);
+          const deadline = Date.now() + effectiveTimeout;
+          setSilenceRemainingMs(effectiveTimeout);
 
-        countdownIntervalRef.current = window.setInterval(() => {
-          const left = Math.max(0, deadline - Date.now());
-          setSilenceRemainingMs(left);
-        }, 120);
+          countdownIntervalRef.current = window.setInterval(() => {
+            const left = Math.max(0, deadline - Date.now());
+            setSilenceRemainingMs(left);
+          }, 120);
 
-        silenceTimerRef.current = window.setTimeout(() => {
-          stopListening();
-        }, silenceTimeoutMs);
-      };
+          silenceTimerRef.current = window.setTimeout(() => {
+            stopListening();
+          }, effectiveTimeout);
+        };
 
       recognition.onresult = (event: SpeechRecognitionEventLike) => {
         let combined = "";

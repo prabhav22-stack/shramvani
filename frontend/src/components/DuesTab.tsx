@@ -8,7 +8,9 @@ import {
   ChevronUp,
   Download,
   ExternalLink,
+  Image as ImageIcon,
   MessageCircle,
+  Pencil,
   Printer,
   ShieldCheck,
   Volume2,
@@ -23,6 +25,7 @@ import {
   getTradeMeta,
   getWeekdayShorts,
 } from "../utils/format";
+import { generateParchiPng, shareOrDownloadParchiPng } from "../utils/parchi";
 import { TradeIcon } from "../utils/tradeIcons";
 
 interface DuesTabProps {
@@ -32,6 +35,7 @@ interface DuesTabProps {
   activeSettlementCardId: number | null;
   onClearSettlementTrigger: () => void;
   onMarkPaid: (cardId: number, amount: number) => Promise<void>;
+  onSaveProfile?: (profile: WorkerProfile) => Promise<void> | void;
   onSpeak: (text: string) => void;
 }
 
@@ -79,6 +83,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
   activeSettlementCardId,
   onClearSettlementTrigger,
   onMarkPaid,
+  onSaveProfile,
   onSpeak,
 }) => {
   const t = TRANSLATIONS[language];
@@ -88,6 +93,16 @@ export const DuesTab: React.FC<DuesTabProps> = ({
   const [payMode, setPayMode] = useState<"full" | "partial">("full");
   const [payInputAmount, setPayInputAmount] = useState<string>("");
   const [markingPaid, setMarkingPaid] = useState(false);
+  const [editingUpi, setEditingUpi] = useState(false);
+  const [upiNameDraft, setUpiNameDraft] = useState(workerProfile.name);
+  const [upiIdDraft, setUpiIdDraft] = useState(workerProfile.upiId);
+  const [parchiBusy, setParchiBusy] = useState(false);
+  const [parchiDoneLabel, setParchiDoneLabel] = useState<string | null>(null);
+
+  useEffect(() => {
+    setUpiNameDraft(workerProfile.name);
+    setUpiIdDraft(workerProfile.upiId);
+  }, [workerProfile]);
 
   useEffect(() => {
     if (selectedClient) {
@@ -196,6 +211,77 @@ export const DuesTab: React.FC<DuesTabProps> = ({
 
   return (
     <div className="space-y-3.5">
+      {/* Phase 6: Lightweight Worker UPI Setup Header Pill + Inline Editor */}
+      <div className="rounded-[14px] bg-white border border-[#E2E8F0] px-3 py-2 shadow-[0_2px_8px_rgba(15,23,42,0.03)] no-print">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="px-2 py-0.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] text-[10.5px] font-bold shrink-0">
+              UPI
+            </span>
+            <span className="text-xs font-semibold text-[#0F172A] truncate">
+              {workerProfile.upiId?.trim() || t.upiIdSetupLabel}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setEditingUpi((v) => !v)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#EFF6FF] text-[#1D4ED8] text-[11px] font-bold shrink-0 transition-colors"
+          >
+            <Pencil className="w-3 h-3" />
+            <span>{t.edit}</span>
+          </button>
+        </div>
+
+        {editingUpi && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (onSaveProfile) {
+                await onSaveProfile({
+                  ...workerProfile,
+                  name: upiNameDraft.trim(),
+                  upiId: upiIdDraft.trim() || "rajesh@upi",
+                });
+              }
+              setEditingUpi(false);
+            }}
+            className="mt-2.5 pt-2.5 border-t border-[#E2E8F0] space-y-2 animate-slideUp"
+          >
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={upiNameDraft}
+                onChange={(e) => setUpiNameDraft(e.target.value)}
+                placeholder={t.profileNameLabel}
+                className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-semibold text-[#0F172A]"
+              />
+              <input
+                type="text"
+                value={upiIdDraft}
+                onChange={(e) => setUpiIdDraft(e.target.value)}
+                placeholder="e.g. rajesh@upi"
+                className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-semibold text-[#0F172A]"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingUpi(false)}
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold text-[#64748B]"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="submit"
+                className="px-3 py-1 rounded-lg bg-[#1D4ED8] text-white text-xs font-bold"
+              >
+                {t.profileSaveBtn}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+
       {/* 1. Printable Formal Income Statement */}
       {pb && dues && (
         <div className="hidden print-only-sheet p-6 bg-white text-slate-900 border border-slate-300 rounded-xl">
@@ -402,23 +488,41 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                     </div>
                   </div>
 
-                  <div className="text-right shrink-0">
-                    <span
-                      className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        settled
-                          ? "bg-[#F0FDF4] text-[#16A34A]"
-                          : "bg-[#FFFBEB] text-[#D97706]"
-                      }`}
-                    >
-                      {settled ? t.settledLabel : t.badgePending}
-                    </span>
-                    <div
-                      className={`text-xl font-extrabold tabular-nums whitespace-nowrap mt-0.5 ${
-                        settled ? "text-[#16A34A]" : "text-[#D97706]"
-                      }`}
-                    >
-                      {formatINR(client.net_pending)}
+                  <div className="text-right shrink-0 flex items-start gap-2">
+                    <div>
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          settled
+                            ? "bg-[#F0FDF4] text-[#16A34A]"
+                            : "bg-[#FFFBEB] text-[#D97706]"
+                        }`}
+                      >
+                        {settled ? t.settledLabel : t.badgePending}
+                      </span>
+                      <div
+                        className={`text-xl font-extrabold tabular-nums whitespace-nowrap mt-0.5 ${
+                          settled ? "text-[#16A34A]" : "text-[#D97706]"
+                        }`}
+                      >
+                        {formatINR(client.net_pending)}
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      aria-label={`Listen: ${client.client_name}`}
+                      onClick={() => {
+                        const msg =
+                          language === "hi"
+                            ? `${client.client_name}: कुल बाकी ${Math.round(client.net_pending)} रुपये।`
+                            : language === "en"
+                            ? `${client.client_name}: ${Math.round(client.net_pending)} rupees pending.`
+                            : `${client.client_name} का कुल ${Math.round(client.net_pending)} रुपये बाकी है।`;
+                        onSpeak(msg);
+                      }}
+                      className="w-8 h-8 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] flex items-center justify-center shrink-0 transition-colors"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
 
@@ -636,20 +740,61 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                   </div>
                 </div>
 
-                {/* Sticky Actions (WhatsApp + Full/Partial Settlement) */}
+                {/* Sticky Actions (Parchi PNG + WhatsApp + Full/Partial Settlement) */}
                 <div className="p-3 border-t border-[#E2E8F0] bg-white space-y-2 shrink-0">
-                  <a
-                    href={waHref}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="w-full h-11 px-4 rounded-[12px] bg-[#25D366] hover:bg-[#1FB857] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-colors"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    <span>
-                      {t.sendWhatsAppBill} (<span className="whitespace-nowrap">{formatINR(amt)}</span>)
-                    </span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={parchiBusy}
+                      onClick={async () => {
+                        setParchiBusy(true);
+                        setParchiDoneLabel(null);
+                        try {
+                          const blob = await generateParchiPng(
+                            selectedClient,
+                            workerProfile,
+                            upiLink,
+                            upiId,
+                            language,
+                            {
+                              earnedLabel: t.badgeEarned,
+                              partsLabel: t.badgeParts,
+                              advanceLabel: t.badgeAdvance,
+                              receivedLabel: t.receivedLabel,
+                              netPendingLabel: t.netPendingDueLabel,
+                              qrHint: t.qrScanHint,
+                            }
+                          );
+                          const outcome = await shareOrDownloadParchiPng(
+                            blob,
+                            selectedClient.client_name,
+                            msg
+                          );
+                          setParchiDoneLabel(outcome === "shared" ? "✓ Shared!" : "✓ Parchi PNG Saved!");
+                        } finally {
+                          setParchiBusy(false);
+                        }
+                      }}
+                      className="w-full h-10 px-4 rounded-[12px] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] text-[#1D4ED8] font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <ImageIcon className="w-4 h-4" />
+                      <span>{parchiDoneLabel || t.shareParchiBtn}</span>
+                    </button>
+
+                    <a
+                      href={waHref}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full h-11 px-4 rounded-[12px] bg-[#25D366] hover:bg-[#1FB857] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>
+                        {t.sendWhatsAppBill} (
+                        <span className="whitespace-nowrap">{formatINR(amt)}</span>)
+                      </span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
 
                   {selectedClient.net_pending > 0 && (
                     <div className="space-y-1.5 pt-0.5">

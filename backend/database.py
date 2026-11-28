@@ -83,6 +83,13 @@ def create_schema(conn: sqlite3.Connection) -> None:
             created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
             FOREIGN KEY (matched_card_id) REFERENCES work_cards(id) ON DELETE SET NULL
         );
+
+        CREATE TABLE IF NOT EXISTS worker_profile (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            name TEXT NOT NULL DEFAULT '',
+            trade TEXT NOT NULL DEFAULT 'Karigar',
+            upi_id TEXT NOT NULL DEFAULT 'rajesh@upi'
+        );
         """
     )
 
@@ -127,6 +134,13 @@ def seed_data(conn: sqlite3.Connection) -> None:
             0,
             None,
         ),
+    )
+
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO worker_profile (id, name, trade, upi_id)
+        VALUES (1, '', 'Karigar', 'rajesh@upi')
+        """
     )
 
 

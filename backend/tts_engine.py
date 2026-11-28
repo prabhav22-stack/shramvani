@@ -122,3 +122,24 @@ async def synthesize_speech(text: str, language: str = "hinglish", urgent: bool 
     if len(_TTS_CACHE) > _MAX_CACHE_ITEMS:
         _TTS_CACHE.popitem(last=False)
     return audio
+
+
+PREWARM_PHRASES: list[tuple[str, str]] = [
+    ("hi", "नमस्ते जी, श्रमवाणी में स्वागत है। बोलकर काम और हिसाब लिखने के लिए माइक दबाएं।"),
+    ("en", "Welcome to ShramVani. Tap the microphone and speak to log your work or check dues."),
+    ("hi", "जी बिल्कुल! शर्मा जी का डेढ़ दिन काम और 600 रुपये तार का हिसाब लिख लिया है। क्या सेव कर दूँ?"),
+    ("hi", "एक से ज़्यादा शर्मा मिले हैं। सही ग्राहक चुनें।"),
+    ("hi", "शर्मा जी का कुल बाकी हिसाब तैयार है।"),
+    ("hi", "वर्मा जी का आधा दिन काम और 350 रुपये पाइप सामान लिख लिया है। क्या सेव कर दूँ?"),
+    ("en", "Got it! I have drafted today's entry. Shall I save it to your ledger?"),
+    ("en", "I found more than one Sharma. Please tap the right client."),
+]
+
+
+async def prewarm_tts_cache() -> None:
+    """Silently pre-warm core welcome & demo phrases in the background without blocking startup."""
+    for lang, phrase in PREWARM_PHRASES:
+        try:
+            await synthesize_speech(phrase, language=lang, urgent=False)
+        except Exception as exc:
+            logger.debug("TTS prewarm skipped (%s): %s", lang, exc)

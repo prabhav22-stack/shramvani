@@ -64,7 +64,7 @@ const SPOKEN_CONFIRM_WORDS = [
   "അതെ",
 ];
 
-const SPOKEN_CANCEL_WORDS = ["nahi", "cancel", "no", "नहीं", "रद्द", "mat karo"];
+const SPOKEN_CANCEL_WORDS = ["nahi", "galat", "cancel", "no", "नहीं", "गलत", "रद्द", "mat karo"];
 
 export default function App() {
   const [savedLang, setSavedLang] = useState<LanguageCode | null>(() => {
@@ -121,6 +121,16 @@ export default function App() {
   const [bankAlerts, setBankAlerts] = useState<BankAlert[]>([]);
 
   const [pendingParse, setPendingParse] = useState<VoiceParseResponse | null>(null);
+  const pendingParseRef = React.useRef<VoiceParseResponse | null>(null);
+  useEffect(() => {
+    pendingParseRef.current = pendingParse;
+  }, [pendingParse]);
+
+  const [isAutoConfirmListening, setIsAutoConfirmListening] = useState(false);
+  const autoConfirmActiveRef = React.useRef<boolean>(false);
+  const [focusRepairSignal, setFocusRepairSignal] = useState(0);
+  const [simulatedListening, setSimulatedListening] = useState(false);
+  const [simulatedText, setSimulatedText] = useState("");
   const [activeSettlementCardId, setActiveSettlementCardId] = useState<number | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
@@ -148,18 +158,26 @@ export default function App() {
 
   const refreshData = useCallback(async () => {
     try {
-      const [h, wc, le, d, ba] = await Promise.all([
+      const [h, wc, le, d, ba, prof] = await Promise.all([
         api.health(),
         api.listWorkCards(),
         api.listLedger(),
         api.getDues(),
         api.listBankAlerts(),
+        api.getProfile().catch(() => null),
       ]);
       setHealth(h);
       setWorkCards(wc);
       setLedgerEntries(le);
       setDues(d);
       setBankAlerts(ba);
+      if (prof && !localStorage.getItem(LS_PROFILE_KEY)) {
+        setWorkerProfile({
+          name: prof.name || "",
+          trade: prof.trade || "Karigar",
+          upiId: prof.upi_id || "rajesh@upi",
+        });
+      }
     } catch (err) {
       console.error("Failed to load ShramVani data:", err);
     }
@@ -173,17 +191,33 @@ export default function App() {
     localStorage.setItem(LS_OFFLINE_QUEUE_KEY, JSON.stringify(offlineQueue));
   }, [offlineQueue]);
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveWorkerProfile = useCallback(
+    async (profile: WorkerProfile) => {
+      const cleaned: WorkerProfile = {
+        name: profile.name.trim(),
+        trade: profile.trade.trim() || "Karigar",
+        upiId: profile.upiId.trim() || "rajesh@upi",
+      };
+      setWorkerProfile(cleaned);
+      localStorage.setItem(LS_PROFILE_KEY, JSON.stringify(cleaned));
+      playSuccess(audioMuted);
+      try {
+        await api.saveProfile({
+          name: cleaned.name,
+          trade: cleaned.trade,
+          upi_id: cleaned.upiId,
+        });
+      } catch {
+        // Persist locally even while offline
+      }
+    },
+    [audioMuted]
+  );
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned: WorkerProfile = {
-      name: profileDraft.name.trim(),
-      trade: profileDraft.trade.trim() || "Karigar",
-      upiId: profileDraft.upiId.trim() || "shramvani@upi",
-    };
-    setWorkerProfile(cleaned);
-    localStorage.setItem(LS_PROFILE_KEY, JSON.stringify(cleaned));
+    await handleSaveWorkerProfile(profileDraft);
     setProfileModalOpen(false);
-    playSuccess(audioMuted);
   };
 
   const handleUndoToast = async () => {
@@ -208,9 +242,9 @@ export default function App() {
     [audioMuted, refreshData, showToast, t.entrySavedMsg, triggerSnapshotHighlight]
   );
 
-  const processTranscriptRef = React.useRef<(text: string, overrideTab?: TabId) => Promise<void>>(
-    async () => {}
-  );
+  const processTranscriptRef = React.useRef<
+    (text: string, overrideTab?: TabId, fromAutoConfirm?: boolean) => Promise<void>
+  >(async () => {});
 
   const {
     isListening,
@@ -219,6 +253,7 @@ export default function App() {
     lastSpokenText,
     voiceSource,
     silenceRemainingMs,
+    isSttSupported,
     startListening,
     stopListening,
     abortListening,
@@ -232,9 +267,18 @@ export default function App() {
     muted: audioMuted,
     offline: isOffline,
     onTranscriptFinal: (transcript) => {
-      processTranscriptRef.current(transcript);
+      const wasAutoConfirm = autoConfirmActiveRef.current;
+      autoConfirmActiveRef.current = false;
+      setIsAutoConfirmListening(false);
+      if (wasAutoConfirm && !transcript.trim()) {
+        // Silence after auto-listen window: keep Confirmation Card visible calmly
+        return;
+      }
+      processTranscriptRef.current(transcript, undefined, wasAutoConfirm);
     },
     onSpeechError: (msg) => {
+      autoConfirmActiveRef.current = false;
+      setIsAutoConfirmListening(false);
       if (msg === "__MIC_UNSUPPORTED__") {
         setOpenTypeBarSignal((s) => s + 1);
         showToast(t.micUnsupportedMsg, "info");
@@ -243,6 +287,14 @@ export default function App() {
       }
     },
   });
+
+  const cancelAutoConfirm = useCallback(() => {
+    if (autoConfirmActiveRef.current) {
+      autoConfirmActiveRef.current = false;
+      setIsAutoConfirmListening(false);
+      abortListening();
+    }
+  }, [abortListening]);
 
   const handleToggleMute = useCallback(() => {
     setAudioMuted((prev) => {
@@ -262,12 +314,12 @@ export default function App() {
   }, []);
 
   const processTranscript = useCallback(
-    async (transcript: string, overrideTab?: TabId) => {
+    async (transcript: string, overrideTab?: TabId, fromAutoConfirm = false) => {
       const clean = transcript.trim();
       const lower = clean.toLowerCase();
       const targetTab = overrideTab || activeTab;
 
-      // Multi-language spoken confirmation or cancellation
+      // Multi-language spoken confirmation or rejection/edit
       if (pendingParse && pendingParse.status === "parsed" && clean) {
         const isConfirm = SPOKEN_CONFIRM_WORDS.some(
           (w) => lower === w || lower.startsWith(w + " ") || clean === w
@@ -279,7 +331,7 @@ export default function App() {
               ? "जी, हिसाब पक्का सेव हो गया।"
               : activeLanguage === "en"
               ? "Saved to your ledger!"
-              : "Ji, hisaab save ho gaya!"
+              : "जी, हिसाब पक्का सेव हो गया।"
           );
           return;
         }
@@ -287,14 +339,23 @@ export default function App() {
           (w) => lower === w || lower.startsWith(w + " ") || clean === w
         );
         if (isCancel) {
-          setPendingParse(null);
-          speak(
-            activeLanguage === "hi"
-              ? "ठीक है जी, रद्द कर दिया।"
-              : activeLanguage === "en"
-              ? "Okay, cancelled."
-              : "Theek hai ji, cancel kar diya."
-          );
+          if (fromAutoConfirm) {
+            setFocusRepairSignal((s) => s + 1);
+            speak(
+              activeLanguage === "en"
+                ? "Okay, you can edit the amount below."
+                : "ठीक है जी, नीचे सही राशि लिख दीजिए।"
+            );
+          } else {
+            setPendingParse(null);
+            speak(
+              activeLanguage === "hi"
+                ? "ठीक है जी, रद्द कर दिया।"
+                : activeLanguage === "en"
+                ? "Okay, cancelled."
+                : "ठीक है जी, रद्द कर दिया।"
+            );
+          }
           return;
         }
       }
@@ -335,15 +396,33 @@ export default function App() {
           active_tab: targetTab,
         });
 
-        speak(res.speech_text || res.readback_text);
-
         if (res.status === "settlement" && res.settlement_summary) {
           setPendingParse(null);
           setActiveTab("dues");
           setActiveSettlementCardId(res.settlement_summary.card_id);
+          speak(res.speech_text || res.readback_text);
         } else {
           setActiveTab("log");
           setPendingParse(res);
+          const textToSpeak = res.speech_text || res.readback_text;
+          if (res.status === "parsed") {
+            speak(textToSpeak, activeLanguage, {
+              onDone: () => {
+                if (
+                  isSttSupported &&
+                  !audioMuted &&
+                  pendingParseRef.current &&
+                  pendingParseRef.current.status === "parsed"
+                ) {
+                  autoConfirmActiveRef.current = true;
+                  setIsAutoConfirmListening(true);
+                  startListening(4000);
+                }
+              },
+            });
+          } else {
+            speak(textToSpeak);
+          }
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Could not process voice input", "info");
@@ -354,11 +433,14 @@ export default function App() {
     [
       activeLanguage,
       activeTab,
+      audioMuted,
       handleConfirmLedger,
       isOffline,
+      isSttSupported,
       pendingParse,
       showToast,
       speak,
+      startListening,
       t.noiseRetryPrompt,
     ]
   );
@@ -537,15 +619,75 @@ export default function App() {
     }
   };
 
-  const micState: MicState = isListening
-    ? "listening"
-    : isProcessing
-    ? "processing"
-    : isSpeaking
-    ? "speaking"
-    : "idle";
+  const handleSimulateDemoScenario = async (payload: string) => {
+    cancelAutoConfirm();
+    if (isOffline) setIsOffline(false);
+    setActiveTab("log");
+    setPendingParse(null);
+
+    // Quick simulated word-by-word streaming preview in Listening Stage
+    const words = payload.split(/\s+/);
+    setSimulatedListening(true);
+    setSimulatedText("");
+    const stepCount = Math.min(4, Math.max(2, Math.ceil(words.length / 3)));
+    for (let s = 1; s <= stepCount; s++) {
+      const end = Math.round((words.length * s) / stepCount);
+      setSimulatedText(words.slice(0, end).join(" "));
+      await new Promise((r) => window.setTimeout(r, 110));
+    }
+    setSimulatedListening(false);
+    setSimulatedText("");
+    await processTranscript(payload, "log");
+  };
+
+  const handleSelectQueryCandidate = (cardId: number, clientName: string, amount: number) => {
+    cancelAutoConfirm();
+    const amtRounded = Math.round(amount);
+    const summaryText =
+      activeLanguage === "en"
+        ? `${clientName} has ₹${amtRounded} pending.`
+        : activeLanguage === "hi"
+        ? `${clientName} का कुल ₹${amtRounded} बाकी है।`
+        : `${clientName} ka kul ₹${amtRounded} baaki hai.`;
+    const spText =
+      activeLanguage === "en"
+        ? `${clientName} has a pending balance of ${amtRounded} rupees.`
+        : `${clientName} का कुल ${amtRounded} रुपये बाकी है।`;
+
+    setPendingParse({
+      status: "query",
+      intent: "query",
+      query_type: "client_due",
+      card_id: cardId,
+      query_amount: amount,
+      summary_text: summaryText,
+      work_card_draft: null,
+      items: [],
+      candidates: [],
+      matched_card: null,
+      net_balance_preview: amount,
+      confidence: 1,
+      uncertain_field: null,
+      readback_text: summaryText,
+      speech_text: spText,
+      normalized_transcript: clientName,
+      settlement_summary: null,
+      engine: health?.engine || "local",
+    });
+    speak(spText);
+  };
+
+  const micState: MicState =
+    isListening || simulatedListening
+      ? "listening"
+      : isProcessing
+      ? "processing"
+      : isSpeaking
+      ? "speaking"
+      : "idle";
 
   const handleMicTap = () => {
+    cancelAutoConfirm();
     if (micState === "listening") {
       stopListening();
     } else if (micState === "speaking") {
@@ -659,27 +801,52 @@ export default function App() {
                   isOffline={isOffline}
                   workerProfile={workerProfile}
                   micState={micState}
-                  interimText={interimText}
+                  interimText={simulatedListening ? simulatedText : interimText}
                   silenceRemainingMs={silenceRemainingMs}
                   highlightSnapshot={snapshotHighlight}
+                  isAutoConfirmListening={isAutoConfirmListening}
+                  focusRepairSignal={focusRepairSignal}
                   onOpenProfileModal={() => {
+                    cancelAutoConfirm();
                     setProfileDraft(workerProfile);
                     setProfileModalOpen(true);
                   }}
-                  onQuickLogDay={handleQuickLogDay}
+                  onQuickLogDay={(card) => {
+                    cancelAutoConfirm();
+                    handleQuickLogDay(card);
+                  }}
                   onConfirm={handleConfirmLedger}
-                  onDismissPending={() => setPendingParse(null)}
+                  onDismissPending={() => {
+                    cancelAutoConfirm();
+                    setPendingParse(null);
+                  }}
+                  onCancelAutoConfirm={cancelAutoConfirm}
+                  onSelectQueryCandidate={handleSelectQueryCandidate}
+                  onOpenDueClient={(cid) => {
+                    setActiveTab("dues");
+                    setActiveSettlementCardId(cid);
+                  }}
                   onSpeak={(txt) => speak(txt)}
                   onSyncOfflineQueue={flushOfflineQueue}
                   onRetrySpeak={() => {
+                    cancelAutoConfirm();
                     setPendingParse(null);
                     startListening();
                   }}
                   onStopListening={stopListening}
-                  onCancelListening={abortListening}
-                  onRunPromptText={(txt) => processTranscript(txt, "log")}
+                  onCancelListening={() => {
+                    cancelAutoConfirm();
+                    abortListening();
+                  }}
+                  onRunPromptText={(txt) => {
+                    cancelAutoConfirm();
+                    processTranscript(txt, "log");
+                  }}
                   onDeleteEntry={handleDeleteLedgerEntry}
-                  onNavigateTab={setActiveTab}
+                  onNavigateTab={(tab) => {
+                    cancelAutoConfirm();
+                    setActiveTab(tab);
+                  }}
                 />
               )}
 
@@ -691,6 +858,7 @@ export default function App() {
                   activeSettlementCardId={activeSettlementCardId}
                   onClearSettlementTrigger={() => setActiveSettlementCardId(null)}
                   onMarkPaid={handleMarkPaid}
+                  onSaveProfile={handleSaveWorkerProfile}
                   onSpeak={(txt) => speak(txt)}
                 />
               )}
@@ -712,20 +880,31 @@ export default function App() {
               language={activeLanguage}
               activeTab={activeTab}
               micState={micState}
-              interimText={interimText}
+              interimText={simulatedListening ? simulatedText : interimText}
               silenceRemainingMs={silenceRemainingMs}
+              silenceTotalMs={isAutoConfirmListening ? 4000 : 3000}
               lastSpokenText={lastSpokenText}
               audioMuted={audioMuted}
               pendingDuesCount={pendingDuesCount}
               hasScamAlert={hasScamAlert}
               openTypeBarSignal={openTypeBarSignal}
-              onSelectTab={setActiveTab}
+              onSelectTab={(tab) => {
+                cancelAutoConfirm();
+                setActiveTab(tab);
+              }}
               onMicTap={handleMicTap}
-              onMicStartHold={startListening}
+              onMicStartHold={() => {
+                cancelAutoConfirm();
+                startListening();
+              }}
               onMicReleaseHold={stopListening}
               onReplayLast={replayLast}
               onToggleMute={handleToggleMute}
-              onSubmitTypedTranscript={(text) => processTranscript(text)}
+              onSubmitTypedTranscript={(text) => {
+                cancelAutoConfirm();
+                processTranscript(text);
+              }}
+              onSimulateDemoScenario={handleSimulateDemoScenario}
             />
 
             <DemoDrawer

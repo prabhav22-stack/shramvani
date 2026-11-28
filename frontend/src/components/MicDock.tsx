@@ -1,11 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   Keyboard,
   Loader2,
   Mic,
+  Play,
   Send,
   ShieldCheck,
+  Sparkles,
   Square,
   Volume2,
   VolumeX,
@@ -15,12 +19,36 @@ import {
 import { TRANSLATIONS } from "../i18n/translations";
 import { LanguageCode, MicState, TabId } from "../types";
 
+const QUICK_VOICE_DEMOS = [
+  {
+    id: "self_corr",
+    label: "Self-Correction (₹500 → ₹600)",
+    payload: "Sharma ji ke yahan dedh din ka kaam, 500... nahi 600 ka wire liya",
+  },
+  {
+    id: "disambig",
+    label: "Client Disambiguation",
+    payload: "Sharma ji ne 1000 rupay kharchi diya",
+  },
+  {
+    id: "query",
+    label: "Balance Query (?)",
+    payload: "Sharma ji ka kitna baaki hai?",
+  },
+  {
+    id: "workday",
+    label: "Multi-Entry Workday",
+    payload: "Verma ji ke yahan aadha din kaam aur 350 ka pipe samaan",
+  },
+];
+
 interface MicDockProps {
   language: LanguageCode;
   activeTab: TabId;
   micState: MicState;
   interimText: string;
   silenceRemainingMs: number;
+  silenceTotalMs?: number;
   lastSpokenText: string;
   audioMuted: boolean;
   pendingDuesCount: number;
@@ -33,6 +61,7 @@ interface MicDockProps {
   onReplayLast: () => void;
   onToggleMute: () => void;
   onSubmitTypedTranscript: (text: string) => void;
+  onSimulateDemoScenario?: (payload: string) => void;
 }
 
 export const MicDock: React.FC<MicDockProps> = ({
@@ -41,6 +70,7 @@ export const MicDock: React.FC<MicDockProps> = ({
   micState,
   interimText,
   silenceRemainingMs,
+  silenceTotalMs = 3000,
   lastSpokenText,
   audioMuted,
   pendingDuesCount,
@@ -53,22 +83,24 @@ export const MicDock: React.FC<MicDockProps> = ({
   onReplayLast,
   onToggleMute,
   onSubmitTypedTranscript,
+  onSimulateDemoScenario,
 }) => {
   const t = TRANSLATIONS[language];
   const [showTypeBar, setShowTypeBar] = useState(false);
-  const [showHints, setShowHints] = useState(false);
+  const [showDemoDrawer, setShowDemoDrawer] = useState(false);
   const [typedText, setTypedText] = useState("");
+
+  // Track Hold-to-Talk vs Tap-to-Talk (~250ms threshold)
+  const holdTimerRef = useRef<number | null>(null);
+  const isHoldingRef = useRef<boolean>(false);
+  const justReleasedHoldRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (openTypeBarSignal > 0) {
-      setShowHints(false);
+      setShowDemoDrawer(false);
       setShowTypeBar(true);
     }
   }, [openTypeBarSignal]);
-
-  // Track Hold-to-Talk vs Tap-to-Talk (>350ms = hold)
-  const holdTimerRef = useRef<number | null>(null);
-  const isHoldingRef = useRef<boolean>(false);
 
   const handleSendTyped = (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,10 +113,11 @@ export const MicDock: React.FC<MicDockProps> = ({
   const handlePointerDown = () => {
     if (micState !== "idle") return;
     isHoldingRef.current = false;
+    justReleasedHoldRef.current = false;
     holdTimerRef.current = window.setTimeout(() => {
       isHoldingRef.current = true;
       onMicStartHold();
-    }, 350);
+    }, 250);
   };
 
   const handlePointerUpOrCancel = () => {
@@ -94,13 +127,17 @@ export const MicDock: React.FC<MicDockProps> = ({
     }
     if (isHoldingRef.current) {
       isHoldingRef.current = false;
+      justReleasedHoldRef.current = true;
+      window.setTimeout(() => {
+        justReleasedHoldRef.current = false;
+      }, 90);
       onMicReleaseHold();
     }
   };
 
   const handleClickMic = () => {
-    // If released from a hold-to-talk gesture, onPointerUp already stopped it
-    if (isHoldingRef.current) return;
+    // If just released from a hold-to-talk gesture, onPointerUp already stopped & parsed it
+    if (isHoldingRef.current || justReleasedHoldRef.current) return;
     onMicTap();
   };
 
@@ -113,47 +150,76 @@ export const MicDock: React.FC<MicDockProps> = ({
       ? t.micSpeaking
       : t.micIdle;
 
-  const silencePct = Math.max(0, Math.min(100, (silenceRemainingMs / 3000) * 100));
-
-  const activeHints =
-    activeTab === "dues"
-      ? t.voiceHintsDues
-      : activeTab === "bank"
-      ? t.voiceHintsBank
-      : t.voiceHintsLog;
+  const silencePct = Math.max(
+    0,
+    Math.min(100, (silenceRemainingMs / Math.max(1000, silenceTotalMs)) * 100)
+  );
+  const ringCircumference = 2 * Math.PI * 39;
+  const ringDashOffset = ringCircumference * (1 - silencePct / 100);
 
   return (
     <div className="shrink-0 z-30 bg-[#F8FAFC] no-print">
-      {/* Contextual "What Can I Say?" Voice Hint Chips */}
-      {showHints && (
-        <div className="bg-white border-t border-[#E2E8F0] px-3.5 py-2.5 shadow-[0_-6px_20px_rgba(15,23,42,0.06)] space-y-1.5 animate-slideUp">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-extrabold text-[#0E3A35]">{t.voiceHintsLabel}</span>
+      {/* Phase 5: Collapsible Interactive Voice Demo Scenarios Drawer above MicDock */}
+      {onSimulateDemoScenario && (
+        <div className="px-4 pt-1 flex flex-col items-center">
+          {showDemoDrawer && (
+            <div className="w-full mb-1.5 rounded-2xl bg-white border border-[#E2E8F0] shadow-[0_-6px_20px_rgba(15,23,42,0.08)] p-2.5 space-y-1.5 animate-slideUp">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[11px] font-bold text-[#1D4ED8] flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{t.demoScenariosToggle}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowDemoDrawer(false)}
+                  className="p-0.5 text-[#64748B] hover:text-[#0F172A]"
+                  aria-label={t.cancel}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {QUICK_VOICE_DEMOS.map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    onClick={() => {
+                      setShowDemoDrawer(false);
+                      onSimulateDemoScenario(sc.payload);
+                    }}
+                    className="text-left rounded-xl bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#1D4ED8]/50 px-2.5 py-2 transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10.5px] font-bold text-[#0F172A]">
+                      <span className="truncate">{sc.label}</span>
+                      <Play className="w-2.5 h-2.5 text-[#1D4ED8] fill-[#1D4ED8] shrink-0" />
+                    </div>
+                    <div className="text-[9.5px] text-[#64748B] truncate mt-0.5">
+                      “{sc.payload}”
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {micState === "idle" && (
             <button
               type="button"
-              onClick={() => setShowHints(false)}
-              className="p-0.5 text-[#78716C] hover:text-[#1C1917]"
-              aria-label={t.cancel}
+              onClick={() => {
+                setShowTypeBar(false);
+                setShowDemoDrawer((v) => !v);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white hover:bg-[#EFF6FF] border border-[#E2E8F0] text-[10.5px] font-bold text-[#475569] hover:text-[#1D4ED8] shadow-[0_1px_4px_rgba(15,23,42,0.04)] transition-colors"
             >
-              <X className="w-3.5 h-3.5" />
+              <Sparkles className="w-3 h-3 text-[#1D4ED8]" />
+              <span>{t.demoScenariosToggle}</span>
+              {showDemoDrawer ? (
+                <ChevronDown className="w-3 h-3" />
+              ) : (
+                <ChevronUp className="w-3 h-3" />
+              )}
             </button>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {activeHints.map((hint, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  setShowHints(false);
-                  if (activeTab === "bank" && idx === 0) return;
-                  onSubmitTypedTranscript(hint);
-                }}
-                className="px-2.5 py-1 rounded-full bg-[#F7F4EE] hover:bg-[#FCECE6] border border-[#EAE3D7] text-[11px] font-semibold text-[#1C1917] text-left transition-colors"
-              >
-                “{hint}”
-              </button>
-            ))}
-          </div>
+          )}
         </div>
       )}
 
@@ -261,7 +327,7 @@ export const MicDock: React.FC<MicDockProps> = ({
           <button
             type="button"
             onClick={() => {
-              setShowHints(false);
+              setShowDemoDrawer(false);
               setShowTypeBar((v) => !v);
             }}
             aria-label={t.typeFallbackToggle}
@@ -293,11 +359,34 @@ export const MicDock: React.FC<MicDockProps> = ({
             )}
             {micState === "listening" && (
               <>
-                <span className="absolute inset-0 rounded-full bg-[#0D9488]/24 animate-activePulse pointer-events-none" />
-                <span
-                  className="absolute inset-0 rounded-full border-2 border-[#0D9488]/35 animate-activePulse pointer-events-none"
-                  style={{ animationDelay: "0.45s" }}
-                />
+                <span className="absolute inset-0 rounded-full bg-[#0D9488]/20 animate-activePulse pointer-events-none" />
+                {/* Circular SVG Silence Countdown Progress Ring around the 72px Mic Orb */}
+                <svg
+                  viewBox="0 0 84 84"
+                  className="absolute inset-0 w-[84px] h-[84px] -rotate-90 pointer-events-none z-20"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="42"
+                    cy="42"
+                    r="39"
+                    fill="none"
+                    stroke="#CCFBF1"
+                    strokeWidth="3.5"
+                  />
+                  <circle
+                    cx="42"
+                    cy="42"
+                    r="39"
+                    fill="none"
+                    stroke="#0D9488"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCircumference}
+                    strokeDashoffset={ringDashOffset}
+                    className="transition-[stroke-dashoffset] duration-100 ease-linear"
+                  />
+                </svg>
               </>
             )}
             <button

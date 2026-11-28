@@ -95,6 +95,15 @@ export const api = {
       method: "POST",
     }),
 
+  getProfile: () =>
+    request<{ name: string; trade: string; upi_id: string }>("/api/profile"),
+
+  saveProfile: (payload: { name: string; trade: string; upi_id: string }) =>
+    request<{ name: string; trade: string; upi_id: string }>("/api/profile", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   fetchTtsAudio: async (
     payload: { text: string; language: string; urgent?: boolean },
     signal?: AbortSignal

@@ -4,12 +4,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   Edit3,
   ImagePlus,
   Info,
   ShieldAlert,
   ShieldCheck,
   Volume2,
+  X,
 } from "lucide-react";
 import { TRANSLATIONS } from "../i18n/translations";
 import { BankAlert, LanguageCode } from "../types";
@@ -70,6 +72,9 @@ export const BankTab: React.FC<BankTabProps> = ({
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
+  const [showPasteSms, setShowPasteSms] = useState(false);
+  const [pastedSmsText, setPastedSmsText] = useState("");
+  const [rukoModalAlert, setRukoModalAlert] = useState<BankAlert | null>(null);
   const [expandedSmsIds, setExpandedSmsIds] = useState<Record<number, boolean>>({});
   const [editingCreditAmt, setEditingCreditAmt] = useState(false);
   const [creditAmtInput, setCreditAmtInput] = useState("");
@@ -99,6 +104,9 @@ export const BankTab: React.FC<BankTabProps> = ({
       } else {
         setNoticeMsg(null);
       }
+      if (alert.is_scam) {
+        setRukoModalAlert(alert);
+      }
       setQuestion("");
     } finally {
       setAnalyzing(false);
@@ -126,6 +134,9 @@ export const BankTab: React.FC<BankTabProps> = ({
         setCheckProgress(100);
         if (alert.category === "not_bank") {
           setNoticeMsg(alert.plain_summary);
+        }
+        if (alert.is_scam) {
+          setRukoModalAlert(alert);
         }
         setQuestion("");
         return;
@@ -392,14 +403,63 @@ export const BankTab: React.FC<BankTabProps> = ({
           </div>
         )}
 
-        {/* Optional Voice / Text Question Input */}
-        <input
-          type="text"
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          placeholder={t.askQuestionPlaceholder}
-          className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white px-3 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
-        />
+        {/* Paste SMS Toggle Action + Optional Question Row */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowPasteSms((v) => !v)}
+            className={`px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+              showPasteSms
+                ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
+                : "bg-[#F8FAFC] hover:bg-[#EFF6FF] text-[#1D4ED8] border-[#E2E8F0]"
+            }`}
+          >
+            <ClipboardPaste className="w-3.5 h-3.5" />
+            <span>{t.pasteSmsBtn}</span>
+          </button>
+
+          <input
+            type="text"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            placeholder={t.askQuestionPlaceholder}
+            className="flex-1 min-w-0 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white px-3 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+          />
+        </div>
+
+        {/* Collapsible Direct Paste SMS Input Drawer */}
+        {showPasteSms && (
+          <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 space-y-2 animate-slideUp">
+            <textarea
+              rows={3}
+              value={pastedSmsText}
+              onChange={(e) => setPastedSmsText(e.target.value)}
+              placeholder={t.pasteSmsPlaceholder}
+              className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPasteSms(false)}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#64748B] hover:text-[#0F172A]"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={analyzing || !pastedSmsText.trim()}
+                onClick={async () => {
+                  await handleAnalyzeText(pastedSmsText);
+                  setPastedSmsText("");
+                  setShowPasteSms(false);
+                }}
+                className="px-4 py-1.5 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-slate-300 text-white text-xs font-bold"
+              >
+                {t.analyzeSmsBtn}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Quick 1-Tap Sample Alert Cards */}
         <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
@@ -511,7 +571,7 @@ export const BankTab: React.FC<BankTabProps> = ({
                   onClick={() =>
                     onSpeak(alert.speech_text || alert.plain_summary, { urgent: alert.is_scam })
                   }
-                  aria-label={t.listenAloud}
+                  aria-label={`Listen: ${alert.category}`}
                   className="w-9 h-9 rounded-full bg-white border border-[#E2E8F0] hover:border-[#1D4ED8] text-[#1D4ED8] flex items-center justify-center shrink-0 shadow-sm transition-colors"
                 >
                   <Volume2 className="w-4 h-4" />
@@ -550,6 +610,75 @@ export const BankTab: React.FC<BankTabProps> = ({
           );
         })}
       </div>
+
+      {/* Phase 4: Full-Screen High-Contrast Red "RUKO!" Scam Intervention Modal */}
+      {rukoModalAlert && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-[#0F172A]/75 backdrop-blur-sm flex items-center justify-center p-3 no-print"
+        >
+          <div className="w-full max-w-[392px] min-h-[540px] rounded-[28px] bg-gradient-to-b from-[#DC2626] via-[#B91C1C] to-[#7F1D1D] text-white p-6 shadow-2xl border-2 border-[#FCA5A5] flex flex-col justify-between text-center animate-slideUp">
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setRukoModalAlert(null)}
+                aria-label={t.cancel}
+                className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 my-auto py-4">
+              <div className="mx-auto w-20 h-20 rounded-full bg-white/15 border-2 border-[#FDE047] flex items-center justify-center shadow-lg">
+                <ShieldAlert className="w-11 h-11 text-[#FDE047] animate-pulse" />
+              </div>
+
+              <h2 className="text-2xl font-extrabold tracking-tight leading-tight">
+                {t.rukoScamHeadline}
+              </h2>
+
+              {rukoModalAlert.amount !== null && (
+                <div className="inline-block px-4 py-1 rounded-full bg-black/30 text-[#FDE047] text-lg font-extrabold tabular-nums whitespace-nowrap">
+                  {formatINR(rukoModalAlert.amount)}
+                </div>
+              )}
+
+              <p className="text-sm font-semibold text-white/95 leading-relaxed bg-black/20 rounded-2xl p-3.5 border border-white/15">
+                {t.rukoScamExplain}
+              </p>
+
+              <p className="text-xs text-rose-100 leading-relaxed">
+                {rukoModalAlert.plain_summary}
+              </p>
+            </div>
+
+            <div className="space-y-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onSpeak(rukoModalAlert.speech_text || rukoModalAlert.plain_summary, {
+                    urgent: true,
+                  })
+                }
+                className="w-full h-11 rounded-[14px] bg-white/15 hover:bg-white/25 border border-white/30 text-white font-bold text-xs flex items-center justify-center gap-2"
+              >
+                <Volume2 className="w-4 h-4" />
+                <span>{t.replayWarning}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setRukoModalAlert(null)}
+                className="w-full h-13 py-3.5 rounded-[14px] bg-white hover:bg-rose-50 text-[#991B1B] font-extrabold text-sm shadow-lg transition-colors"
+              >
+                {t.rukoDismissBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

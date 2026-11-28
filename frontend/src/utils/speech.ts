@@ -342,10 +342,10 @@ export function speakSmart(
     return { cancel: cancelAll };
   }
 
-  // Primary path: Microsoft Neural Indian Voices via POST /api/tts (timeout 6500ms)
+  // Primary path: Microsoft Neural Indian Voices via POST /api/tts (fast 2800ms timeout)
   const runNeural = async () => {
     abortCtrl = new AbortController();
-    const timeoutId = window.setTimeout(() => abortCtrl?.abort(), 6500);
+    const timeoutId = window.setTimeout(() => abortCtrl?.abort(), 2800);
 
     try {
       options.onStart?.();

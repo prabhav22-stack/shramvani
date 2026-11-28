@@ -111,8 +111,12 @@ export interface DuesResponse {
 }
 
 export interface VoiceParseResponse {
-  status: "parsed" | "needs_disambiguation" | "noise_retry" | "settlement";
-  intent: "create_work_card" | "daily_log" | "settlement_request" | "unclear_noise";
+  status: "parsed" | "needs_disambiguation" | "noise_retry" | "settlement" | "query";
+  intent: "create_work_card" | "daily_log" | "settlement_request" | "unclear_noise" | "query";
+  query_type?: "client_due" | "earnings_summary" | null;
+  card_id?: number | null;
+  query_amount?: number | null;
+  summary_text?: string | null;
   work_card_draft: WorkCardCreate | null;
   items: LedgerItemDraft[];
   candidates: DisambiguationCandidate[];

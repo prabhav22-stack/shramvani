@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownLeft,
   ArrowRight,
@@ -64,10 +64,15 @@ interface LogTabProps {
   interimText?: string;
   silenceRemainingMs?: number;
   highlightSnapshot?: boolean;
+  isAutoConfirmListening?: boolean;
+  focusRepairSignal?: number;
   onOpenProfileModal: () => void;
   onQuickLogDay: (card: WorkCard) => void;
   onConfirm: (items: LedgerItemDraft[], workCard?: WorkCardCreate | null) => Promise<void>;
   onDismissPending: () => void;
+  onCancelAutoConfirm?: () => void;
+  onSelectQueryCandidate?: (cardId: number, clientName: string, amount: number) => void;
+  onOpenDueClient?: (cardId: number) => void;
   onSpeak: (text: string) => void;
   onSyncOfflineQueue: () => void;
   onRetrySpeak: () => void;
@@ -93,10 +98,15 @@ export const LogTab: React.FC<LogTabProps> = ({
   interimText = "",
   silenceRemainingMs = 3000,
   highlightSnapshot = false,
+  isAutoConfirmListening = false,
+  focusRepairSignal = 0,
   onOpenProfileModal,
   onQuickLogDay,
   onConfirm,
   onDismissPending,
+  onCancelAutoConfirm,
+  onSelectQueryCandidate,
+  onOpenDueClient,
   onSpeak,
   onSyncOfflineQueue,
   onRetrySpeak,
@@ -116,6 +126,17 @@ export const LogTab: React.FC<LogTabProps> = ({
   const [draftCard, setDraftCard] = useState<WorkCardCreate | null>(null);
   const [editingDraft, setEditingDraft] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const repairContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (focusRepairSignal > 0 && pendingParse?.status === "parsed") {
+      setEditingDraft(true);
+      window.setTimeout(() => {
+        const el = repairContainerRef.current?.querySelector<HTMLElement>("input, select");
+        el?.focus();
+      }, 60);
+    }
+  }, [focusRepairSignal, pendingParse]);
 
   useEffect(() => {
     if (!pendingParse || pendingParse.status === "needs_disambiguation") {
@@ -174,9 +195,14 @@ export const LogTab: React.FC<LogTabProps> = ({
   };
 
   const handleSelectCandidate = (candidateCardId: number) => {
+    onCancelAutoConfirm?.();
     if (!pendingParse) return;
     const candidate = pendingParse.candidates.find((c) => c.card_id === candidateCardId);
     if (!candidate) return;
+    if (pendingParse.intent === "query" && onSelectQueryCandidate) {
+      onSelectQueryCandidate(candidate.card_id, candidate.client_name, candidate.net_balance_preview);
+      return;
+    }
     setDraftItems(candidate.items.map((i) => ({ ...i })));
     setEditingDraft(false);
     onSpeak(
@@ -263,6 +289,8 @@ export const LogTab: React.FC<LogTabProps> = ({
     return groups;
   }, [filteredEntries, language]);
 
+  const isQueryAnswer = pendingParse?.intent === "query" && pendingParse?.status === "query";
+
   const isDisambiguating =
     pendingParse?.status === "needs_disambiguation" &&
     pendingParse.candidates.length > 0 &&
@@ -271,6 +299,7 @@ export const LogTab: React.FC<LogTabProps> = ({
   const showConfirmationGate =
     pendingParse &&
     pendingParse.status !== "noise_retry" &&
+    !isQueryAnswer &&
     (draftCard !== null || draftItems.length > 0) &&
     !isDisambiguating;
 
@@ -582,20 +611,91 @@ export const LogTab: React.FC<LogTabProps> = ({
         </div>
       )}
 
+      {/* 4B. Voice Answer Card (Zero-Confirm Readout for Balance/Earnings Queries) */}
+      {isQueryAnswer && pendingParse && (
+        <section className="rounded-[16px] bg-white border-2 border-[#BFDBFE] shadow-[0_12px_28px_-4px_rgba(29,78,216,0.12)] p-4 space-y-3 animate-slideUp">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EFF6FF] text-[#1D4ED8] text-[10.5px] font-bold uppercase tracking-wider">
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>{t.voiceAnswerTitle}</span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="Listen"
+                onClick={() =>
+                  onSpeak(pendingParse.speech_text || pendingParse.readback_text)
+                }
+                className="w-8 h-8 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] flex items-center justify-center"
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label={t.cancel}
+                onClick={onDismissPending}
+                className="w-8 h-8 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#475569] flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {(pendingParse.raw_transcript || pendingParse.normalized_transcript) && (
+            <div className="text-xs italic text-[#64748B]">
+              “{pendingParse.raw_transcript || pendingParse.normalized_transcript}”
+            </div>
+          )}
+
+          <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5 flex items-center justify-between gap-3">
+            <p className="text-sm font-bold text-[#0F172A] leading-snug">
+              {pendingParse.summary_text || pendingParse.readback_text}
+            </p>
+            <span className="text-2xl font-extrabold text-[#1D4ED8] tabular-nums whitespace-nowrap shrink-0">
+              {formatINR(pendingParse.query_amount ?? pendingParse.net_balance_preview)}
+            </span>
+          </div>
+
+          {pendingParse.card_id && (
+            <button
+              type="button"
+              onClick={() => {
+                const cid = pendingParse.card_id!;
+                onDismissPending();
+                if (onOpenDueClient) onOpenDueClient(cid);
+                else onNavigateTab("dues");
+              }}
+              className="w-full h-11 px-4 rounded-[12px] bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+            >
+              <span>{t.openInDuesBtn}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          )}
+        </section>
+      )}
+
       {/* 5. Trust & Clarity Confirmation Card (with Visual Self-Correction Diff & Heard-Clearly Badge) */}
       {showConfirmationGate && (
-        <div className="rounded-[16px] bg-white border border-[#E2E8F0] shadow-[0_12px_28px_-4px_rgba(15,23,42,0.08)] overflow-hidden animate-slideUp">
+        <div
+          ref={repairContainerRef}
+          className="rounded-[16px] bg-white border border-[#E2E8F0] shadow-[0_12px_28px_-4px_rgba(15,23,42,0.08)] overflow-hidden animate-slideUp"
+        >
           <div className="h-1 bg-gradient-to-r from-[#1D4ED8] via-[#0D9488] to-[#16A34A]" />
 
           <div className="p-4 space-y-3">
-            {/* Header Row: Category Pill + Confidence Tag + Listen Aloud */}
+            {/* Header Row: Category Pill + Auto-Listen / Confidence Tag + Listen Aloud */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F0FDF4] text-[#16A34A] text-[10.5px] font-bold uppercase tracking-wider border border-[#BBF7D0]">
                   <Check className="w-3 h-3" />
                   {t.pleaseConfirmTitle}
                 </span>
-                {(pendingParse?.confidence ?? 0.9) >= 0.85 ? (
+                {isAutoConfirmListening ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F0FDFA] text-[#0D9488] text-[10.5px] font-bold border border-[#0D9488]/40 animate-pulse">
+                    <span className="w-2 h-2 rounded-full bg-[#0D9488]" />
+                    {t.autoListenBadge}
+                  </span>
+                ) : (pendingParse?.confidence ?? 0.9) >= 0.85 ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F0FDFA] text-[#0D9488] text-[10.5px] font-bold border border-[#99F6E4]">
                     <CheckCircle2 className="w-3 h-3" />
                     {t.heardClearlyLabel}
@@ -608,11 +708,12 @@ export const LogTab: React.FC<LogTabProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() =>
-                  pendingParse && onSpeak(pendingParse.speech_text || pendingParse.readback_text)
-                }
+                onClick={() => {
+                  onCancelAutoConfirm?.();
+                  if (pendingParse) onSpeak(pendingParse.speech_text || pendingParse.readback_text);
+                }}
                 className="w-8 h-8 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] flex items-center justify-center shrink-0"
-                aria-label={t.listenAloud}
+                aria-label="Listen"
               >
                 <Volume2 className="w-4 h-4" />
               </button>
@@ -848,7 +949,10 @@ export const LogTab: React.FC<LogTabProps> = ({
                   submitting ||
                   (draftItems.length > 0 && draftItems.some((it) => !it.card_id))
                 }
-                onClick={handleConfirmClick}
+                onClick={() => {
+                  onCancelAutoConfirm?.();
+                  handleConfirmClick();
+                }}
                 className="w-full h-[50px] px-4 rounded-[14px] bg-[#16A34A] hover:bg-[#15803D] disabled:bg-stone-300 text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98]"
               >
                 <CheckCircle2 className="w-4.5 h-4.5" />
@@ -858,7 +962,10 @@ export const LogTab: React.FC<LogTabProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={onRetrySpeak}
+                  onClick={() => {
+                    onCancelAutoConfirm?.();
+                    onRetrySpeak();
+                  }}
                   className="flex-1 h-11 px-3 rounded-[14px] bg-[#F7F4EE] hover:bg-[#EFEAE0] border border-[#EAE3D7] text-[#1C1917] font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <RotateCcw className="w-3.5 h-3.5 text-[#0D9488]" />
@@ -867,7 +974,10 @@ export const LogTab: React.FC<LogTabProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setEditingDraft((e) => !e)}
+                  onClick={() => {
+                    onCancelAutoConfirm?.();
+                    setEditingDraft((e) => !e);
+                  }}
                   className="h-11 px-3 rounded-[14px] bg-white hover:bg-[#F7F4EE] border border-[#EAE3D7] text-[#44403C] font-bold text-xs flex items-center gap-1 transition-colors"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
@@ -876,7 +986,10 @@ export const LogTab: React.FC<LogTabProps> = ({
 
                 <button
                   type="button"
-                  onClick={onDismissPending}
+                  onClick={() => {
+                    onCancelAutoConfirm?.();
+                    onDismissPending();
+                  }}
                   className="h-11 px-3 rounded-[14px] bg-[#FDF0F2] hover:bg-[#FADBE0] border border-[#F6C3CE] text-[#B91C3C] font-bold text-xs flex items-center gap-1 transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -1039,6 +1152,23 @@ export const LogTab: React.FC<LogTabProps> = ({
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
+                          aria-label="Listen"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const cardMsg =
+                              language === "hi"
+                                ? `${card.client_name}, ${Math.round(card.daily_rate)} रुपये प्रति दिन। बाकी ${Math.round(pendingAmt)} रुपये।`
+                                : language === "en"
+                                ? `${card.client_name}, ${Math.round(card.daily_rate)} rupees per day. ${Math.round(pendingAmt)} rupees pending.`
+                                : `${card.client_name}, ${Math.round(card.daily_rate)} रुपये रोज़। कुल बाकी ${Math.round(pendingAmt)} रुपये।`;
+                            onSpeak(cardMsg);
+                          }}
+                          className="w-6 h-6 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] flex items-center justify-center shrink-0 transition-colors"
+                        >
+                          <Volume2 className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             onQuickLogDay(card);
@@ -1083,28 +1213,28 @@ export const LogTab: React.FC<LogTabProps> = ({
                   const isParts = entry.entry_type === "parts";
 
                   const leftStrip = isEarning
-                    ? "bg-[#0D7A52]"
+                    ? "bg-[#16A34A]"
                     : isAdvance
-                    ? "bg-[#B91C3C]"
+                    ? "bg-[#DC2626]"
                     : isParts
-                    ? "bg-[#2447A8]"
-                    : "bg-[#0F766E]";
+                    ? "bg-[#D97706]"
+                    : "bg-[#1D4ED8]";
 
                   const pillCls = isEarning
-                    ? "bg-[#E9F7F1] text-[#0D7A52]"
+                    ? "bg-[#DCFCE7] text-[#16A34A]"
                     : isAdvance
-                    ? "bg-[#FDF0F2] text-[#B91C3C]"
+                    ? "bg-[#FEE2E2] text-[#DC2626]"
                     : isParts
-                    ? "bg-[#EEF2FC] text-[#2447A8]"
-                    : "bg-[#EAF8F6] text-[#0F766E]";
+                    ? "bg-[#FEF3C7] text-[#D97706]"
+                    : "bg-[#DBEAFE] text-[#1D4ED8]";
 
                   const amountCls = isEarning
-                    ? "text-[#0D7A52]"
+                    ? "text-[#16A34A]"
                     : isAdvance
-                    ? "text-[#B91C3C]"
+                    ? "text-[#DC2626]"
                     : isParts
-                    ? "text-[#2447A8]"
-                    : "text-[#0F766E]";
+                    ? "text-[#D97706]"
+                    : "text-[#1D4ED8]";
 
                   const sign = isAdvance || entry.entry_type === "payment" ? "-" : "+";
                   const badgeLabel = isEarning
@@ -1177,16 +1307,33 @@ export const LogTab: React.FC<LogTabProps> = ({
                           </div>
                         </div>
 
-                        <div className="text-right shrink-0 leading-tight">
-                          <div
-                            className={`text-[15px] font-extrabold tabular-nums whitespace-nowrap ${amountCls}`}
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="text-right leading-tight">
+                            <div
+                              className={`text-[15px] font-extrabold tabular-nums whitespace-nowrap ${amountCls}`}
+                            >
+                              {sign}
+                              {formatINR(entry.amount)}
+                            </div>
+                            <div className="text-[10px] font-semibold text-[#64748B] mt-0.5">
+                              {microHint}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label="Listen"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSpeak(
+                                `${entry.client_name}: ${Math.round(entry.amount)} ${
+                                  language === "en" ? "rupees" : "रुपये"
+                                }, ${localizeLedgerNote(entry.note, language)}`
+                              );
+                            }}
+                            className="w-7 h-7 rounded-full bg-[#F1F5F9] hover:bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shrink-0 transition-colors"
                           >
-                            {sign}
-                            {formatINR(entry.amount)}
-                          </div>
-                          <div className="text-[10px] font-semibold text-[#64748B] mt-0.5">
-                            {microHint}
-                          </div>
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
                     </button>

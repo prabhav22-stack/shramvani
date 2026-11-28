@@ -273,3 +273,78 @@ def test_devanagari_hindi_live_mic_parsing(sample_cards):
     )
     assert dis_res.status == "needs_disambiguation"
     assert len(dis_res.candidates) == 2
+
+
+def test_voice_query_intent(sample_cards):
+    dues_by_card = {
+        1: ClientDueSummary(
+            card_id=1,
+            client_name="Ramesh ji",
+            trade="Painting",
+            daily_rate=650.0,
+            leave_rule="Sunday chhutti",
+            payout_cycle="Saturday",
+            phone="",
+            total_days=1.0,
+            total_earnings=650.0,
+            total_parts=180.0,
+            total_advances=200.0,
+            total_payments=0.0,
+            net_pending=630.0,
+            entries=[],
+        ),
+        2: ClientDueSummary(
+            card_id=2,
+            client_name="Sharma Electronics",
+            trade="Electrical",
+            daily_rate=800.0,
+            leave_rule="None",
+            payout_cycle="Per job",
+            phone="",
+            total_days=1.5,
+            total_earnings=1200.0,
+            total_parts=0.0,
+            total_advances=0.0,
+            total_payments=0.0,
+            net_pending=1200.0,
+            entries=[],
+        ),
+        3: ClientDueSummary(
+            card_id=3,
+            client_name="Sharma ji (Flat 302)",
+            trade="Plumbing",
+            daily_rate=700.0,
+            leave_rule="None",
+            payout_cycle="Monthly",
+            phone="",
+            total_days=0.0,
+            total_earnings=0.0,
+            total_parts=0.0,
+            total_advances=0.0,
+            total_payments=0.0,
+            net_pending=1200.0,
+            entries=[],
+        ),
+    }
+
+    # Exact client due query
+    q1 = parse_voice_command("Ramesh ji ka kitna baaki hai?", "hinglish", sample_cards, dues_by_card, 1850.0)
+    assert q1.intent == "query"
+    assert q1.status == "query"
+    assert q1.query_type == "client_due"
+    assert q1.card_id == 1
+    assert q1.query_amount == 630.0
+    assert q1.speech_text and "630" in q1.speech_text
+
+    # Ambiguous client query triggers disambiguation with query intent
+    q2 = parse_voice_command("Sharma ji ka kitna baaki hai?", "hinglish", sample_cards, dues_by_card, 1850.0)
+    assert q2.intent == "query"
+    assert q2.status == "needs_disambiguation"
+    assert len(q2.candidates) == 2
+
+    # Earnings summary query ("Aaj kitna kamaya?")
+    q3 = parse_voice_command("Aaj kitna kamaya?", "hi", sample_cards, dues_by_card, 1850.0)
+    assert q3.intent == "query"
+    assert q3.status == "query"
+    assert q3.query_type == "earnings_summary"
+    assert q3.query_amount == 1850.0
