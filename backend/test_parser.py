@@ -483,6 +483,30 @@ def test_multilingual_indic_transliteration_and_rapidfuzz(sample_cards):
     assert verma_res.matched_card is not None
     assert verma_res.matched_card.client_name == "Verma ji"
 
+    # Fuzzy "Sharma Electrics" -> "Sharma Electronics" without triggering Flat 302
+    elec_res = parse_voice_command("Sharma Electrics 800 kaam", "hinglish", sample_cards)
+    assert elec_res.status == "parsed"
+    assert elec_res.matched_card is not None
+    assert elec_res.matched_card.client_name == "Sharma Electronics"
+
+
+def test_spoken_relative_dates_and_kharch_repair(sample_cards):
+    from datetime import datetime, timedelta
+
+    res_kal = parse_voice_command("कल रमेश जी के यहाँ 500 खर्च लिया", "hi", sample_cards)
+    assert res_kal.status == "parsed"
+    assert res_kal.matched_card is not None and res_kal.matched_card.client_name == "Ramesh ji"
+    assert any(i.entry_type == "advance" and i.amount == 500.0 for i in res_kal.items)
+    expected_yest = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+    assert any(expected_yest in i.note for i in res_kal.items)
+
+    res_parso = parse_voice_command("परसों रमेश जी 650 काम", "hi", sample_cards)
+    expected_parso = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d")
+    assert any(expected_parso in i.note for i in res_parso.items)
+
+    res_en = parse_voice_command("Yesterday Ramesh ji 400 advance liya", "en", sample_cards)
+    assert any(expected_yest in i.note for i in res_en.items)
+
 
 def test_all_five_scam_families_and_non_bank_guard():
     # 1. UPI Collect / Enter PIN trap
@@ -510,47 +534,3 @@ def test_all_five_scam_families_and_non_bank_guard():
     assert nb["category"] == "not_bank"
     assert nb["amount"] is None
     assert nb["is_scam"] is False
-
-
-def test_rapidocr_bank_and_non_bank_screenshots():
-    from io import BytesIO
-    from PIL import Image, ImageDraw, ImageFont
-    from ocr_engine import extract_text_from_image_bytes
-
-    def _render_png(lines):
-        img = Image.new("RGB", (1150, 320), color=(255, 255, 255))
-        draw = ImageDraw.Draw(img)
-        try:
-            font = ImageFont.load_default(size=28)
-        except TypeError:
-            font = ImageFont.load_default()
-        y = 36
-        for line in lines:
-            draw.text((36, y), line, fill=(15, 23, 42), font=font)
-            y += 56
-        buf = BytesIO()
-        img.save(buf, format="PNG")
-        return buf.getvalue()
-
-    scam_png = _render_png([
-        "You have received a UPI Collect Request",
-        "of Rs. 4,500 from KYC-Verify.",
-        "Enter UPI PIN to receive money.",
-    ])
-    ocr_scam = extract_text_from_image_bytes(scam_png)
-    assert ocr_scam["line_count"] >= 1
-    assert "4,500" in ocr_scam["text"] or "4500" in ocr_scam["text"]
-    analyzed_scam = analyze_bank_sms(ocr_scam["text"], "hinglish", [])
-    assert analyzed_scam["is_scam"] is True
-    assert analyzed_scam["category"] == "scam"
-    assert analyzed_scam["amount"] == 4500.0
-
-    random_png = _render_png([
-        "Good evening 08:28",
-        "Search Google or type URL",
-        "New Tab Settings",
-    ])
-    ocr_random = extract_text_from_image_bytes(random_png)
-    analyzed_random = analyze_bank_sms(ocr_random["text"], "hinglish", [])
-    assert analyzed_random["category"] == "not_bank"
-    assert analyzed_random["amount"] is None

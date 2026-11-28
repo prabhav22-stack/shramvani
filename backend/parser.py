@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+import dateparser
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript import transliterate
 from rapidfuzz import fuzz
@@ -1182,6 +1184,27 @@ def _parse_daily_log_clauses(
     return items, uncertain_field
 
 
+def extract_spoken_relative_date(text: str) -> Optional[str]:
+    """Resolve spoken relative dates (कल/kal, परसों/parso, yesterday, last Saturday) into YYYY-MM-DD."""
+    low = (text or "").lower()
+    if not low.strip():
+        return None
+    if re.search(r"\bparso\b|\bday before yesterday\b", low) or "परसों" in text or "परसो" in text:
+        return (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d")
+    if re.search(r"\bkal\b|\byesterday\b", low) or "कल" in text:
+        # Handle "कल" safely as yesterday in work-log retrospection context
+        return (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+    m_last = re.search(
+        r"\b(last\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|yesterday)\b",
+        low,
+    )
+    if m_last:
+        parsed = dateparser.parse(m_last.group(1), settings={"PREFER_DATES_FROM": "past"})
+        if parsed:
+            return parsed.strftime("%Y-%m-%d")
+    return None
+
+
 def _compute_net_preview(items: List[LedgerItemDraft]) -> float:
     total = 0.0
     for it in items:
@@ -1384,6 +1407,9 @@ def repair_asr_confusions(text: str) -> str:
             out,
             flags=re.IGNORECASE,
         )
+        if re.search(r"(?:liya|diya|लिया|दिया)", out, flags=re.IGNORECASE):
+            out = re.sub(r"\bkharch\b", "kharchi", out, flags=re.IGNORECASE)
+            out = out.replace("खर्च", "खर्ची")
 
     # Fractional work/number prefixes
     out = re.sub(
@@ -1970,6 +1996,11 @@ def parse_voice_command(
             it.uncertain = True
 
     confidence = 0.75 if uncertain_field else 0.96
+    spoken_date = extract_spoken_relative_date(repaired_transcript)
+    if spoken_date and items:
+        for it in items:
+            if spoken_date not in (it.note or ""):
+                it.note = f"{it.note} ({spoken_date})" if it.note else spoken_date
     net_preview = _compute_net_preview(items)
 
     if uncertain_field == "amount":
