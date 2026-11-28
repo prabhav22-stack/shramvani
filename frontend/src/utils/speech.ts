@@ -220,6 +220,19 @@ export interface SpeakSessionHandle {
   cancel: () => void;
 }
 
+const NEURAL_LABEL: Record<LanguageCode, string> = {
+  hi: "Neural Voice (Swara)",
+  hinglish: "Neural Voice (Swara)",
+  en: "Neural Voice (Neerja)",
+  ta: "Neural Voice (Pallavi)",
+  te: "Neural Voice (Shruti)",
+  mr: "Neural Voice (Aarohi)",
+  kn: "Neural Voice (Sapna)",
+  bn: "Neural Voice (Tanishaa)",
+  gu: "Neural Voice (Dhwani)",
+  ml: "Neural Voice (Sobhna)",
+};
+
 /**
  * Primary Neural Voice Path: calls backend POST /api/tts (Microsoft Neural Indian voices via edge-tts)
  * and plays via a single managed HTMLAudioElement.
@@ -233,6 +246,7 @@ export function speakSmart(
     muted?: boolean;
     offline?: boolean;
     audioElement?: HTMLAudioElement | null;
+    onSourceResolved?: (source: string) => void;
     onStart?: () => void;
     onDone?: () => void;
   } = {}
@@ -279,6 +293,7 @@ export function speakSmart(
 
   const startBrowserFallback = () => {
     if (cancelled) return;
+    options.onSourceResolved?.("Offline Browser Voice");
     fallbackHandle = speakBrowserChunked(rawText, lang, {
       urgent: options.urgent,
       muted: options.muted,
@@ -292,10 +307,10 @@ export function speakSmart(
     return { cancel: cancelAll };
   }
 
-  // Primary path: Microsoft Neural Indian Voices via POST /api/tts (timeout 3500ms)
+  // Primary path: Microsoft Neural Indian Voices via POST /api/tts (timeout 6500ms)
   const runNeural = async () => {
     abortCtrl = new AbortController();
-    const timeoutId = window.setTimeout(() => abortCtrl?.abort(), 3500);
+    const timeoutId = window.setTimeout(() => abortCtrl?.abort(), 6500);
 
     try {
       options.onStart?.();
@@ -310,6 +325,8 @@ export function speakSmart(
       window.clearTimeout(timeoutId);
 
       if (cancelled) return;
+
+      options.onSourceResolved?.(NEURAL_LABEL[lang] || "Neural Voice (Swara)");
 
       const audioEl = options.audioElement || new Audio();
       activeObjectUrl = URL.createObjectURL(blob);

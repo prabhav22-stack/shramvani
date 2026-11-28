@@ -69,19 +69,75 @@ CREDIT_EXPLANATIONS: Dict[str, str] = {
 }
 
 
+NOT_BANK_EXPLANATIONS: Dict[str, str] = {
+    "hinglish": "Yeh bank SMS ya UPI payment ka screenshot nahi lag raha hai. Kripya bank message ya UPI alert ki saaf photo upload karein.",
+    "hi": "यह बैंक SMS या UPI का स्क्रीनशॉट नहीं लग रहा है। कृपया बैंक मैसेज या UPI पेमेंट की साफ फोटो अपलोड करें।",
+    "ta": "இது வங்கி SMS அல்லது UPI பரிவர்த்தனை ஸ்கிரீன்ஷாட் போல் தெரியவில்லை. தெளிவான வங்கி செய்தி படத்தை பதிவேற்றவும்.",
+    "te": "ఇది బ్యాంక్ SMS లేదా UPI స్క్రీన్‌షాట్‌లా కనిపించడం లేదు. దయచేసి బ్యాంక్ సందేశం యొక్క స్పష్టమైన ఫోటోను అప్‌లోడ్ చేయండి.",
+    "mr": "हा बँक SMS किंवा UPI चा स्क्रीनशॉट वाटत नाही. कृपया बँक मेसेज किंवा UPI अलर्टचा स्पष्ट फोटो अपलोड करा.",
+    "kn": "ಇದು ಬ್ಯಾಂಕ್ SMS ಅಥವಾ UPI ಸ್ಕ್ರೀನ್‌ಶಾಟ್‌ನಂತೆ ಕಾಣುತ್ತಿಲ್ಲ. ದಯವಿಟ್ಟು ಸ್ಪಷ್ಟವಾದ ಬ್ಯಾಂಕ್ ಸಂದೇಶದ ಫೋಟೋ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.",
+    "bn": "এটি ব্যাঙ্ক SMS বা UPI পেমেন্টের স্ক্রিনশট বলে মনে হচ্ছে না। অনুগ্রহ করে ব্যাঙ্ক মেসেজের স্পষ্ট ছবি আপলোড করুন।",
+    "gu": "આ બેંક SMS અથવા UPI નો સ્ક્રીનશૉટ લાગતો નથી. કૃપા કરીને બેંક મેસેજનો સ્પષ્ટ ફોટો અપલોડ કરો.",
+    "ml": "ഇത് ബാങ്ക് SMS അല്ലെങ്കിൽ UPI സ്ക്രീൻഷോട്ട് ആയി തോന്നുന്നില്ല. വ്യക്തമായ ബാങ്ക് സന്ദേശത്തിന്റെ ഫോട്ടോ അപ്‌ലോഡ് ചെയ്യുക.",
+    "en": "This doesn't look like a bank SMS or UPI screenshot. Please upload a clear screenshot of a bank message or UPI alert.",
+}
+
+BANK_SIGNAL_TOKENS = (
+    "bank", "a/c", "acct", "account", "upi", "gpay", "phonepe", "paytm", "bhim",
+    "credited", "debited", "received", "paid", "balance", "bal", "inr", "rs.", "rs ",
+    "₹", "imps", "neft", "rtgs", "nach", "mandate", "collect", "pin", "kyc",
+    "penalty", "charge", "chrg", "mab", "txn", "utr", "sbi", "hdfc", "icici",
+    "axis", "kotak", "pnb", "canara", "rupees", "rupaye", "बैंक", "खाता",
+    "यूपीआई", "पैसे", "रुपये",
+)
+
+
+def is_bank_or_upi_message(text: str) -> bool:
+    """Return True only when the text contains genuine banking, UPI, or payment signals."""
+    if not text or len(text.strip()) < 6:
+        return False
+    low = text.lower()
+    for tok in BANK_SIGNAL_TOKENS:
+        if tok in ("₹", "rs.", "rs ", "बैंक", "खाता", "यूपीआई", "पैसे", "रुपये"):
+            if tok in low:
+                return True
+        elif tok == "pin":
+            if re.search(r"\b(?:upi\s*)?pin\b", low):
+                return True
+        else:
+            if re.search(rf"\b{re.escape(tok)}\b", low) or (tok == "a/c" and "a/c" in low):
+                return True
+    return False
+
+
 def extract_amount(text: str) -> Optional[float]:
+    """Extract only genuine rupee transaction amounts while ignoring dates, times, years, and account suffixes."""
     cleaned = re.sub(r"(?<=\d),(?=\d)", "", text)
-    m = re.search(r"(?:rs\.?|inr|₹)\s*(\d+(?:\.\d+)?)", cleaned, flags=re.IGNORECASE)
+    # Remove calendar dates (27-11-2026, 26/11/26), times (08:28, 17:32:04), and masked account tokens (XX1234, X4821, *4567)
+    scrubbed = re.sub(r"\b\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?\b", " ", cleaned)
+    scrubbed = re.sub(r"\b\d{1,2}:\d{2}(?::\d{2})?\b", " ", scrubbed)
+    scrubbed = re.sub(r"\b(?:x+|\*+)\s*\d{2,6}\b", " ", scrubbed, flags=re.IGNORECASE)
+    # Remove 10+ digit UTR/phone numbers and standalone years (2020-2035)
+    scrubbed = re.sub(r"\b\d{9,}\b", " ", scrubbed)
+    scrubbed = re.sub(r"\b20[2-3]\d\b", " ", scrubbed)
+
+    m = re.search(r"(?:rs\.?|inr|₹)\s*(\d+(?:\.\d{1,2})?)", scrubbed, flags=re.IGNORECASE)
     if m:
         return float(m.group(1))
-    m2 = re.search(r"(\d+(?:\.\d+)?)\s*(?:rs\.?|inr|rupaye)", cleaned, flags=re.IGNORECASE)
+    m2 = re.search(
+        r"(\d+(?:\.\d{1,2})?)\s*(?:rs\.?|inr|rupees|rupaye)",
+        scrubbed,
+        flags=re.IGNORECASE,
+    )
     if m2:
         return float(m2.group(1))
-    nums = re.findall(r"\b(\d+(?:\.\d+)?)\b", cleaned)
-    for n in nums:
-        val = float(n)
-        if val >= 10:
-            return val
+    m3 = re.search(
+        r"(?:credited|debited|received|paid|penalty|charge|chrg|collect\s+request|amount|avl\s*bal|balance)\s*(?:by|of|for|is|:|-)?\s*(\d+(?:\.\d{1,2})?)",
+        scrubbed,
+        flags=re.IGNORECASE,
+    )
+    if m3:
+        return float(m3.group(1))
     return None
 
 
@@ -132,10 +188,25 @@ def analyze_bank_sms(
 ) -> Dict[str, object]:
     """
     Analyze Bank SMS/UPI notification:
+    0) Reject non-bank/non-UPI screenshots cleanly with amount=None.
     1) Detect UPI Collect Request / PIN scams immediately.
     2) Translate cryptic bank charges (MAB, NACH, SMS Chrg, IMPS).
     3) Detect incoming UPI credits and match against open client pending dues.
     """
+    if not is_bank_or_upi_message(sms_text):
+        msg = NOT_BANK_EXPLANATIONS.get(language, NOT_BANK_EXPLANATIONS["hinglish"])
+        sp_msg = NOT_BANK_EXPLANATIONS["hi"] if language == "hinglish" else msg
+        return {
+            "category": "not_bank",
+            "amount": None,
+            "plain_summary": msg,
+            "speech_text": sp_msg,
+            "is_scam": False,
+            "matched_card_id": None,
+            "matched_client_name": None,
+            "matched_pending_amount": None,
+        }
+
     low = sms_text.lower()
     amount = extract_amount(sms_text)
     amt_str = _fmt_amt(amount)
@@ -144,14 +215,14 @@ def analyze_bank_sms(
     is_scam = any(re.search(pat, low) for pat in SCAM_PATTERNS)
     if is_scam:
         warning = SCAM_WARNINGS.get(language, SCAM_WARNINGS["hinglish"])
-        if amount:
-            prefix = f"₹{amt_str} SCAM ALERT: "
-        else:
-            prefix = "SCAM ALERT: "
+        prefix = f"₹{amt_str} SCAM ALERT: " if amount else "SCAM ALERT: "
+        sp_warning = SCAM_WARNINGS["hi"] if language == "hinglish" else warning
+        sp_prefix = f"{amt_str} रुपये स्कैम अलर्ट: " if (language == "hinglish" and amount) else prefix
         return {
             "category": "scam",
             "amount": amount,
             "plain_summary": prefix + warning,
+            "speech_text": sp_prefix + sp_warning,
             "is_scam": True,
             "matched_card_id": None,
             "matched_client_name": None,
@@ -161,10 +232,16 @@ def analyze_bank_sms(
     # 2. Cryptic Jargon Translation
     if any(k in low for k in ("mab", "min bal", "minimum balance", "amb chrg", "min. bal")):
         summary = MAB_EXPLANATIONS.get(language, MAB_EXPLANATIONS["hinglish"]).format(amt=amt_str)
+        sp = (
+            MAB_EXPLANATIONS["hi"].format(amt=amt_str)
+            if language == "hinglish"
+            else summary
+        )
         return {
             "category": "charge",
             "amount": amount,
             "plain_summary": summary,
+            "speech_text": sp,
             "is_scam": False,
             "matched_card_id": None,
             "matched_client_name": None,
@@ -177,10 +254,16 @@ def analyze_bank_sms(
             if language != "en"
             else f"₹{amt_str} was automatically debited via NACH/Auto-Debit (usually an EMI or recurring bill). Contact your bank if you did not authorize it."
         )
+        sp = (
+            f"आपके खाते से {amt_str} रुपये ऑटोमैटिक ईएमआई या बिल के लिए कटे हैं। अगर आपने यह चालू नहीं किया है तो तुरंत बैंक से बंद करवाएं।"
+            if language in ("hinglish", "hi")
+            else summary
+        )
         return {
             "category": "charge",
             "amount": amount,
             "plain_summary": summary,
+            "speech_text": sp,
             "is_scam": False,
             "matched_card_id": None,
             "matched_client_name": None,
@@ -193,10 +276,16 @@ def analyze_bank_sms(
             if language != "en"
             else f"Your bank charged ₹{amt_str} for SMS alerts or extra ATM usage."
         )
+        sp = (
+            f"बैंक ने {amt_str} रुपये एसएमएस अलर्ट या एटीएम चार्ज काटा है।"
+            if language in ("hinglish", "hi")
+            else summary
+        )
         return {
             "category": "charge",
             "amount": amount,
             "plain_summary": summary,
+            "speech_text": sp,
             "is_scam": False,
             "matched_card_id": None,
             "matched_client_name": None,
@@ -208,17 +297,29 @@ def analyze_bank_sms(
     if is_credit:
         card_id, client_name, pending = match_credit_to_due(sms_text, amount, dues)
         base_msg = CREDIT_EXPLANATIONS.get(language, CREDIT_EXPLANATIONS["hinglish"]).format(amt=amt_str)
+        sp_msg = (
+            CREDIT_EXPLANATIONS["hi"].format(amt=amt_str)
+            if language == "hinglish"
+            else base_msg
+        )
         if client_name:
             match_note = (
                 f" Yeh ₹{amt_str} {client_name} ke pending hisaab (₹{_fmt_amt(pending)}) se match karta hai!"
                 if language != "en"
                 else f" This matches {client_name}'s pending due (₹{_fmt_amt(pending)})!"
             )
+            sp_note = (
+                f" यह {amt_str} रुपये {client_name} के बाकी हिसाब {_fmt_amt(pending)} रुपये से मैच करता है।"
+                if language == "hinglish"
+                else match_note
+            )
             base_msg += match_note
+            sp_msg += sp_note
         return {
             "category": "credit",
             "amount": amount,
             "plain_summary": base_msg,
+            "speech_text": sp_msg,
             "is_scam": False,
             "matched_card_id": card_id,
             "matched_client_name": client_name,
@@ -232,27 +333,42 @@ def analyze_bank_sms(
             if language != "en"
             else f"₹{amt_str} was debited from your account. If unauthorized, call cyber helpline 1930 immediately."
         )
+        sp = (
+            f"आपके खाते से {amt_str} रुपये निकाले या भेजे गए हैं। अगर यह आपने नहीं किया है तो हेल्पलाइन 1930 पर कॉल करें।"
+            if language in ("hinglish", "hi")
+            else summary
+        )
         return {
             "category": "charge",
             "amount": amount,
             "plain_summary": summary,
+            "speech_text": sp,
             "is_scam": False,
             "matched_card_id": None,
             "matched_client_name": None,
             "matched_pending_amount": None,
         }
 
+    amt_clause_hinglish = f" (rakam: ₹{amt_str})" if amount is not None else ""
+    amt_clause_en = f" (amount: ₹{amt_str})" if amount is not None else ""
     summary = (
-        f"Yeh ek bank soochna message hai (rakam: ₹{amt_str}). Ismein koi khatra nahi dikh raha."
+        f"Yeh ek bank soochna message hai{amt_clause_hinglish}. Ismein koi khatra nahi dikh raha."
         if language != "en"
-        else f"This is an informational bank message (amount: ₹{amt_str}). No suspicious collect request detected."
+        else f"This is an informational bank message{amt_clause_en}. No suspicious collect request detected."
+    )
+    sp_amt = f" राशि {amt_str} रुपये है।" if (language in ("hinglish", "hi") and amount is not None) else ""
+    sp = (
+        f"यह एक बैंक सूचना संदेश है।{sp_amt} इसमें कोई खतरा नहीं दिख रहा।"
+        if language in ("hinglish", "hi")
+        else summary
     )
     if question:
-        summary += f" (Sawaal: {question})"
+        summary += f" ({question})"
     return {
         "category": "info",
         "amount": amount,
         "plain_summary": summary,
+        "speech_text": sp,
         "is_scam": False,
         "matched_card_id": None,
         "matched_client_name": None,

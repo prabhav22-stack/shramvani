@@ -79,6 +79,7 @@ interface DemoDrawerProps {
   open: boolean;
   language: LanguageCode;
   health: HealthStatus | null;
+  voiceSource?: string;
   resetting: boolean;
   onClose: () => void;
   onRunScenario: (scenario: DemoScenario) => void;
@@ -89,6 +90,7 @@ export const DemoDrawer: React.FC<DemoDrawerProps> = ({
   open,
   language,
   health,
+  voiceSource = "Neural Voice (Swara)",
   resetting,
   onClose,
   onRunScenario,
@@ -102,46 +104,52 @@ export const DemoDrawer: React.FC<DemoDrawerProps> = ({
   const iconFor = (id: string) => {
     switch (id) {
       case "new_card":
-        return <Briefcase className="w-4 h-4 text-[#D94E28]" />;
+        return <Briefcase className="w-4 h-4 text-[#1D4ED8]" />;
       case "multi_intent":
-        return <Layers className="w-4 h-4 text-[#0D7A52]" />;
+        return <Layers className="w-4 h-4 text-[#16A34A]" />;
       case "disambiguation":
-        return <Users className="w-4 h-4 text-[#2447A8]" />;
+        return <Users className="w-4 h-4 text-[#0D9488]" />;
       case "settlement":
-        return <FileText className="w-4 h-4 text-[#B45309]" />;
+        return <FileText className="w-4 h-4 text-[#D97706]" />;
       default:
-        return <ShieldAlert className="w-4 h-4 text-[#B91C3C]" />;
+        return <ShieldAlert className="w-4 h-4 text-[#DC2626]" />;
     }
   };
 
   return (
-    <div className="absolute inset-0 z-50 bg-[#0D1117]/70 backdrop-blur-[2px] flex justify-end no-print">
-      <div className="max-w-[356px] w-[90%] h-full bg-[#F7F4EE] shadow-2xl flex flex-col animate-slideUp border-l border-[#E2B55A]/30">
-        <div className="bg-gradient-to-r from-[#0E3A35] to-[#134741] text-[#FFFDF8] px-4 py-4 shrink-0 space-y-2.5 border-b border-[#E2B55A]/30">
+    <div className="absolute inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-[2px] flex justify-end no-print">
+      <div className="max-w-[356px] w-[90%] h-full bg-[#F8FAFC] shadow-2xl flex flex-col animate-slideUp border-l border-[#E2E8F0]">
+        <div className="bg-white text-[#0F172A] px-4 py-4 shrink-0 space-y-2.5 border-b border-[#E2E8F0]">
           <div className="flex items-center justify-between">
             <div>
               <div className="font-extrabold text-sm">{t.demoTitle}</div>
-              <div className="text-[11px] text-[#CBE3E0]">{t.demoSubtitle}</div>
+              <div className="text-[11px] text-[#64748B]">{t.demoSubtitle}</div>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[#CBE3E0]"
+              className="p-1.5 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#475569]"
               aria-label={t.cancel}
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div
-            className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-bold border ${
-              isGemini
-                ? "bg-white/15 border-[#E2B55A]/40 text-[#FCD34D]"
-                : "bg-emerald-500/20 border-emerald-400/35 text-emerald-200"
-            }`}
-          >
-            {isGemini ? <Bot className="w-3.5 h-3.5" /> : <Cpu className="w-3.5 h-3.5" />}
-            <span>{isGemini ? t.engineGeminiReady : t.engineLocalReady}</span>
+          <div className="flex flex-wrap gap-1.5">
+            <div
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-bold border ${
+                isGemini
+                  ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
+                  : "bg-[#F0FDF4] border-[#BBF7D0] text-[#16A34A]"
+              }`}
+            >
+              {isGemini ? <Bot className="w-3 h-3" /> : <Cpu className="w-3 h-3" />}
+              <span>{isGemini ? t.engineGeminiReady : t.engineLocalReady}</span>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-bold border bg-[#F0FDFA] border-[#99F6E4] text-[#0D9488]">
+              <span>🔊 {voiceSource}</span>
+            </div>
           </div>
         </div>
 
@@ -151,28 +159,28 @@ export const DemoDrawer: React.FC<DemoDrawerProps> = ({
               key={sc.id}
               type="button"
               onClick={() => onRunScenario(sc)}
-              className="w-full text-left rounded-2xl border border-[#EAE3D7] hover:border-[#D94E28] bg-white p-3 shadow-sm transition-all group"
+              className="w-full text-left rounded-[16px] border border-[#E2E8F0] hover:border-[#1D4ED8] bg-white p-3 shadow-[0_2px_8px_rgba(15,23,42,0.03)] transition-all group"
             >
               <div className="flex items-start gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-[#0E3A35] text-[#FCD34D] text-[11px] font-extrabold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                <div className="w-7 h-7 rounded-lg bg-[#EFF6FF] text-[#1D4ED8] text-[11px] font-extrabold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
                   {sc.step}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="flex items-center gap-1.5 min-w-0">
                       {iconFor(sc.id)}
-                      <span className="font-bold text-xs text-[#1C1917] truncate">
+                      <span className="font-bold text-xs text-[#0F172A] truncate">
                         {sc.title}
                       </span>
                     </div>
-                    <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FCECE6] text-[#B83312] group-hover:bg-[#D94E28] group-hover:text-white text-[10px] font-extrabold transition-colors">
+                    <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] group-hover:bg-[#1D4ED8] group-hover:text-white text-[10px] font-bold transition-colors">
                       <span>Run</span>
                       <Play className="w-2.5 h-2.5 fill-current" />
                     </span>
                   </div>
 
-                  <div className="text-[11px] text-[#78716C] mt-1">{sc.subtitle}</div>
-                  <div className="text-[10px] font-mono text-[#57534E] bg-[#F7F4EE] border border-[#EAE3D7] rounded-lg px-2 py-1 mt-1.5 line-clamp-2">
+                  <div className="text-[11px] text-[#64748B] mt-1">{sc.subtitle}</div>
+                  <div className="text-[10px] font-mono text-[#475569] bg-[#F1F5F9] rounded-lg px-2 py-1 mt-1.5 line-clamp-2">
                     "{sc.payload}"
                   </div>
                 </div>
@@ -181,12 +189,12 @@ export const DemoDrawer: React.FC<DemoDrawerProps> = ({
           ))}
         </div>
 
-        <div className="p-3.5 border-t border-[#EAE3D7] bg-white shrink-0">
+        <div className="p-3.5 border-t border-[#E2E8F0] bg-white shrink-0">
           <button
             type="button"
             disabled={resetting}
             onClick={onResetDemo}
-            className="w-full h-11 px-4 rounded-xl bg-[#FDF0F2] hover:bg-[#FADBE0] border border-[#F6C3CE] text-[#B91C3C] font-extrabold text-xs flex items-center justify-center gap-2 transition-colors"
+            className="w-full h-11 px-4 rounded-[14px] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] text-[#DC2626] font-bold text-xs flex items-center justify-center gap-2 transition-colors"
           >
             <RotateCcw className={`w-4 h-4 ${resetting ? "animate-spin" : ""}`} />
             <span>{resetting ? t.demoResettingBtn : t.demoResetBtn}</span>

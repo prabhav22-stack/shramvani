@@ -98,6 +98,12 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<TabId>("log");
   const [isOffline, setIsOffline] = useState(false);
+  const [snapshotHighlight, setSnapshotHighlight] = useState(false);
+
+  const triggerSnapshotHighlight = useCallback(() => {
+    setSnapshotHighlight(true);
+    window.setTimeout(() => setSnapshotHighlight(false), 950);
+  }, []);
   const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedTranscript[]>(() => {
     try {
       const raw = localStorage.getItem(LS_OFFLINE_QUEUE_KEY);
@@ -193,11 +199,12 @@ export default function App() {
       setPendingParse(null);
       await refreshData();
       playSuccess(audioMuted);
+      triggerSnapshotHighlight();
       const entryIds = res.entries.map((e) => e.id);
       const cardIdCreated = res.work_card ? res.work_card.id : null;
       showToast(t.entrySavedMsg, "success", { entryIds, cardIdCreated });
     },
-    [audioMuted, refreshData, showToast, t.entrySavedMsg]
+    [audioMuted, refreshData, showToast, t.entrySavedMsg, triggerSnapshotHighlight]
   );
 
   const processTranscriptRef = React.useRef<(text: string, overrideTab?: TabId) => Promise<void>>(
@@ -209,9 +216,11 @@ export default function App() {
     isSpeaking,
     interimText,
     lastSpokenText,
+    voiceSource,
     silenceRemainingMs,
     startListening,
     stopListening,
+    abortListening,
     speak,
     stopSpeaking,
     replayLast,
@@ -317,7 +326,7 @@ export default function App() {
           active_tab: targetTab,
         });
 
-        speak(res.readback_text);
+        speak(res.speech_text || res.readback_text);
 
         if (res.status === "settlement" && res.settlement_summary) {
           setPendingParse(null);
@@ -368,7 +377,7 @@ export default function App() {
       });
       setActiveTab("log");
       setPendingParse(res);
-      speak(res.readback_text);
+      speak(res.speech_text || res.readback_text);
     } finally {
       setIsProcessing(false);
     }
@@ -415,14 +424,42 @@ export default function App() {
       question,
       language: activeLanguage,
     });
-    await refreshData();
+    if (alert.category !== "not_bank") {
+      await refreshData();
+    }
+    const toSpeak = alert.speech_text || alert.plain_summary;
     if (alert.is_scam) {
       playScamAlert(audioMuted);
       window.setTimeout(() => {
-        speak(alert.plain_summary, activeLanguage, { urgent: true });
+        speak(toSpeak, activeLanguage, { urgent: true });
       }, 280);
     } else {
-      speak(alert.plain_summary);
+      speak(toSpeak);
+    }
+    return alert;
+  };
+
+  const handleAnalyzeBankImage = async (payload: {
+    image_base64: string;
+    mime_type: string;
+    extracted_text?: string;
+    question?: string;
+  }) => {
+    const alert = await api.analyzeBankImage({
+      ...payload,
+      language: activeLanguage,
+    });
+    if (alert.category !== "not_bank") {
+      await refreshData();
+    }
+    const toSpeak = alert.speech_text || alert.plain_summary;
+    if (alert.is_scam) {
+      playScamAlert(audioMuted);
+      window.setTimeout(() => {
+        speak(toSpeak, activeLanguage, { urgent: true });
+      }, 280);
+    } else {
+      speak(toSpeak);
     }
     return alert;
   };
@@ -431,6 +468,7 @@ export default function App() {
     await api.markDuePaid(cardId, { amount });
     await refreshData();
     playSuccess(audioMuted);
+    triggerSnapshotHighlight();
     showToast(`${formatINR(amount)} ${t.badgePaid}`, "success");
   };
 
@@ -441,6 +479,7 @@ export default function App() {
     });
     await refreshData();
     playSuccess(audioMuted);
+    triggerSnapshotHighlight();
     speak(`${clientName}: ${formatINR(amount)} ${t.badgePaid}`);
     showToast(`${clientName}: ${t.badgePaid}`, "success");
   };
@@ -506,13 +545,12 @@ export default function App() {
   const hasScamAlert = useMemo(() => bankAlerts.some((a) => a.is_scam), [bankAlerts]);
 
   return (
-    <div className="min-h-dvh w-full bg-[radial-gradient(circle_at_top,#3A1F16_0%,#0D1117_62%)] flex justify-center md:items-center md:py-4">
+    <div className="min-h-dvh w-full bg-[#E2E8F0] flex justify-center md:items-center md:py-4">
       <div
-        className={`w-full max-w-[420px] h-dvh md:h-[calc(100dvh-2rem)] md:max-h-[850px] md:rounded-[28px] bg-[#F7F4EE] md:shadow-[0_24px_80px_rgba(0,0,0,0.62)] md:ring-1 md:ring-[#E2B55A]/20 relative flex flex-col overflow-hidden print-reset-frame ${
+        className={`w-full max-w-[408px] h-dvh md:h-[780px] md:max-h-[calc(100dvh-32px)] md:rounded-[36px] bg-[#F8FAFC] md:border-[6px] md:border-[#0F172A] md:shadow-[0_24px_60px_-12px_rgba(15,23,42,0.18)] relative flex flex-col overflow-hidden print-reset-frame ${
           largeText ? "text-[112%]" : ""
         }`}
       >
-        <div className="absolute inset-0 paper-grain opacity-[0.03] pointer-events-none no-print" />
 
         {showWelcomeScreen ? (
           <WelcomeScreen
@@ -534,36 +572,54 @@ export default function App() {
           <>
             <TopBar
               language={activeLanguage}
+              workerName={workerProfile.name}
               isOffline={isOffline}
               offlineCount={offlineQueue.length}
               largeText={largeText}
+              onOpenProfileModal={() => {
+                setProfileDraft(workerProfile);
+                setProfileModalOpen(true);
+              }}
               onOpenLanguagePicker={() => setShowLanguageScreen(true)}
               onToggleOffline={handleToggleOffline}
               onToggleLargeText={handleToggleLargeText}
               onOpenDemo={() => setDemoOpen(true)}
             />
 
-            {/* Floating Toast Pill with Optional 5-Second Undo Action */}
+            {/* VyaparVoice Slide-Down Emerald Toast Banner with 5-Second Undo */}
             {toast && (
-              <div className="absolute top-14 left-3 right-3 z-40 flex justify-center no-print">
+              <div className="absolute top-14 left-3.5 right-3.5 z-40 no-print">
                 <div
-                  className={`px-3.5 py-2 rounded-full shadow-lg text-xs font-bold flex items-center gap-2 animate-slideUp border ${
+                  className={`px-3.5 py-2.5 rounded-2xl shadow-[0_12px_28px_-4px_rgba(15,23,42,0.18)] flex items-center gap-2.5 animate-slideUp border ${
                     toast.kind === "success"
-                      ? "bg-[#0E3A35] text-emerald-200 border-emerald-400/35"
-                      : "bg-[#0E3A35] text-[#FCD34D] border-[#E2B55A]/35"
+                      ? "bg-[#16A34A] text-white border-[#15803D]"
+                      : "bg-[#0E3A35] text-[#FFFDF8] border-[#E2B55A]/40"
                   }`}
                 >
-                  {toast.kind === "success" ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <Info className="w-4 h-4 shrink-0" />
-                  )}
-                  <span className="truncate">{toast.text}</span>
+                  <div
+                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                      toast.kind === "success" ? "bg-white/20 text-white" : "bg-white/15 text-[#FCD34D]"
+                    }`}
+                  >
+                    {toast.kind === "success" ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <Info className="w-3.5 h-3.5" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 leading-tight">
+                    <div className="text-[13px] font-bold truncate">{toast.text}</div>
+                    {toast.kind === "success" && (
+                      <div className="text-[11px] opacity-90 truncate mt-0.5">
+                        {t.snapshotUpdatedSub}
+                      </div>
+                    )}
+                  </div>
                   {toast.undoData && (
                     <button
                       type="button"
                       onClick={handleUndoToast}
-                      className="ml-1 px-2 py-0.5 rounded-full bg-[#E2B55A] hover:bg-[#D4A446] text-[#1C1917] text-[10px] font-extrabold inline-flex items-center gap-1 shrink-0"
+                      className="px-2.5 py-1 rounded-full bg-[#FFFDF8] hover:bg-amber-50 text-[#1C1917] text-[10.5px] font-extrabold inline-flex items-center gap-1 shrink-0 shadow-sm"
                     >
                       <RotateCcw className="w-2.5 h-2.5" />
                       <span>{t.undoBtn}</span>
@@ -573,7 +629,7 @@ export default function App() {
               </div>
             )}
 
-            <main className="flex-1 overflow-y-auto overscroll-contain px-3.5 pt-3 pb-4 space-y-3 relative z-10">
+            <main className="flex-1 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-4 space-y-4 relative z-10">
               {activeTab === "log" && (
                 <LogTab
                   language={activeLanguage}
@@ -584,6 +640,10 @@ export default function App() {
                   offlineQueue={offlineQueue}
                   isOffline={isOffline}
                   workerProfile={workerProfile}
+                  micState={micState}
+                  interimText={interimText}
+                  silenceRemainingMs={silenceRemainingMs}
+                  highlightSnapshot={snapshotHighlight}
                   onOpenProfileModal={() => {
                     setProfileDraft(workerProfile);
                     setProfileModalOpen(true);
@@ -597,6 +657,9 @@ export default function App() {
                     setPendingParse(null);
                     startListening();
                   }}
+                  onStopListening={stopListening}
+                  onCancelListening={abortListening}
+                  onRunPromptText={(txt) => processTranscript(txt, "log")}
                   onNavigateTab={setActiveTab}
                 />
               )}
@@ -617,7 +680,9 @@ export default function App() {
                 <BankTab
                   language={activeLanguage}
                   alerts={bankAlerts}
+                  apiKeySet={Boolean(health?.api_key_set)}
                   onAnalyzeSms={handleAnalyzeBankSms}
+                  onAnalyzeImage={handleAnalyzeBankImage}
                   onMarkPaidFromMatch={handleMarkPaidFromMatch}
                   onSpeak={(txt, opts) => speak(txt, activeLanguage, opts)}
                 />
@@ -647,6 +712,7 @@ export default function App() {
               open={demoOpen}
               language={activeLanguage}
               health={health}
+              voiceSource={voiceSource}
               resetting={resetting}
               onClose={() => setDemoOpen(false)}
               onRunScenario={handleRunDemoScenario}
@@ -655,17 +721,17 @@ export default function App() {
 
             {/* Worker Profile & Personal UPI ID Modal */}
             {profileModalOpen && (
-              <div className="absolute inset-0 z-50 bg-[#0D1117]/70 backdrop-blur-[2px] flex items-center justify-center p-4 no-print">
+              <div className="absolute inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-[2px] flex items-center justify-center p-4 no-print">
                 <form
                   onSubmit={handleSaveProfile}
-                  className="w-full bg-[#F7F4EE] rounded-3xl border border-[#E2B55A]/40 shadow-2xl overflow-hidden animate-slideUp"
+                  className="w-full bg-[#F8FAFC] rounded-[24px] border border-[#E2E8F0] shadow-2xl overflow-hidden animate-slideUp"
                 >
-                  <div className="bg-[#0E3A35] text-white px-4 py-3 flex items-center justify-between">
+                  <div className="bg-white text-[#0F172A] px-4 py-3 flex items-center justify-between border-b border-[#E2E8F0]">
                     <span className="font-extrabold text-sm">{t.profileTitle}</span>
                     <button
                       type="button"
                       onClick={() => setProfileModalOpen(false)}
-                      className="p-1 rounded-full bg-white/10 text-[#CBE3E0]"
+                      className="p-1.5 rounded-full bg-[#F1F5F9] text-[#475569]"
                       aria-label={t.cancel}
                     >
                       <X className="w-4 h-4" />
@@ -673,7 +739,7 @@ export default function App() {
                   </div>
                   <div className="p-4 space-y-3 text-xs">
                     <div>
-                      <label className="block font-bold text-[#44403C] mb-1">
+                      <label className="block font-bold text-[#475569] mb-1">
                         {t.profileNameLabel}
                       </label>
                       <input
@@ -681,11 +747,11 @@ export default function App() {
                         value={profileDraft.name}
                         onChange={(e) => setProfileDraft({ ...profileDraft, name: e.target.value })}
                         placeholder="e.g. Raju Mistri"
-                        className="w-full rounded-xl border border-[#DFD5C5] bg-white px-3 py-2 text-sm font-semibold text-[#1C1917]"
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
                       />
                     </div>
                     <div>
-                      <label className="block font-bold text-[#44403C] mb-1">
+                      <label className="block font-bold text-[#475569] mb-1">
                         {t.profileTradeLabel}
                       </label>
                       <input
@@ -693,11 +759,11 @@ export default function App() {
                         value={profileDraft.trade}
                         onChange={(e) => setProfileDraft({ ...profileDraft, trade: e.target.value })}
                         placeholder="e.g. Electrician / Plumber"
-                        className="w-full rounded-xl border border-[#DFD5C5] bg-white px-3 py-2 text-sm font-semibold text-[#1C1917]"
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
                       />
                     </div>
                     <div>
-                      <label className="block font-bold text-[#44403C] mb-1">
+                      <label className="block font-bold text-[#475569] mb-1">
                         {t.profileUpiLabel}
                       </label>
                       <input
@@ -705,12 +771,12 @@ export default function App() {
                         value={profileDraft.upiId}
                         onChange={(e) => setProfileDraft({ ...profileDraft, upiId: e.target.value })}
                         placeholder="e.g. raju@okicici"
-                        className="w-full rounded-xl border border-[#DFD5C5] bg-white px-3 py-2 text-sm font-semibold text-[#1C1917]"
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
                       />
                     </div>
                     <button
                       type="submit"
-                      className="w-full h-11 rounded-xl bg-[#0D7A52] hover:bg-[#096241] text-white font-extrabold text-sm shadow-sm"
+                      className="w-full h-11 rounded-[14px] bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold text-sm shadow-sm"
                     >
                       {t.profileSaveBtn}
                     </button>

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import logging
 import os
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List
 
+import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
@@ -15,6 +17,7 @@ from database import db_session, init_db, reset_db
 from models import (
     BankAlertOut,
     BankAnalyzeRequest,
+    BankImageAnalyzeRequest,
     ClientDueSummary,
     DuesResponse,
     HealthResponse,
@@ -298,15 +301,28 @@ def list_bank_alerts() -> List[BankAlertOut]:
         return results
 
 
-@app.post("/api/bank/analyze", response_model=BankAlertOut)
-def analyze_bank(payload: BankAnalyzeRequest) -> BankAlertOut:
-    dues = _compute_dues()
-    analysis = analyze_bank_sms(
-        sms_text=payload.sms_text,
-        language=payload.language,
-        dues=dues.clients,
-        question=payload.question,
-    )
+logger = logging.getLogger("shramvani.api")
+
+
+def _persist_or_return_bank_alert(
+    raw_text: str,
+    analysis: Dict[str, object],
+) -> BankAlertOut:
+    # Do NOT pollute alert history with random / non-bank screenshots
+    if analysis["category"] == "not_bank":
+        return BankAlertOut(
+            id=0,
+            raw_text=raw_text.strip(),
+            category="not_bank",
+            amount=None,
+            plain_summary=str(analysis["plain_summary"]),
+            speech_text=str(analysis.get("speech_text") or analysis["plain_summary"]),
+            is_scam=False,
+            matched_card_id=None,
+            matched_client_name=None,
+            matched_pending_amount=None,
+            created_at=datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+        )
 
     with db_session() as conn:
         cur = conn.execute(
@@ -315,7 +331,7 @@ def analyze_bank(payload: BankAnalyzeRequest) -> BankAlertOut:
             VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
-                payload.sms_text.strip(),
+                raw_text.strip(),
                 analysis["category"],
                 analysis["amount"],
                 analysis["plain_summary"],
@@ -331,12 +347,95 @@ def analyze_bank(payload: BankAnalyzeRequest) -> BankAlertOut:
         category=row["category"],
         amount=row["amount"],
         plain_summary=row["plain_summary"],
+        speech_text=str(analysis.get("speech_text") or row["plain_summary"]),
         is_scam=bool(row["is_scam"]),
         matched_card_id=analysis["matched_card_id"],  # type: ignore[arg-type]
         matched_client_name=analysis["matched_client_name"],  # type: ignore[arg-type]
         matched_pending_amount=analysis["matched_pending_amount"],  # type: ignore[arg-type]
         created_at=row["created_at"],
     )
+
+
+@app.post("/api/bank/analyze", response_model=BankAlertOut)
+def analyze_bank(payload: BankAnalyzeRequest) -> BankAlertOut:
+    dues = _compute_dues()
+    analysis = analyze_bank_sms(
+        sms_text=payload.sms_text,
+        language=payload.language,
+        dues=dues.clients,
+        question=payload.question,
+    )
+    return _persist_or_return_bank_alert(payload.sms_text, analysis)
+
+
+@app.post("/api/bank/analyze-image", response_model=BankAlertOut)
+async def analyze_bank_image(payload: BankImageAnalyzeRequest) -> BankAlertOut:
+    """
+    Analyze an uploaded bank/UPI screenshot image.
+    Uses GEMINI_API_KEY Vision extraction if configured; otherwise falls back cleanly to extracted_text.
+    """
+    dues = _compute_dues()
+    extracted = (payload.extracted_text or "").strip()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    if gemini_key:
+        try:
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"gemini-2.0-flash:generateContent?key={gemini_key}"
+            )
+            body = {
+                "contents": [
+                    {
+                        "parts": [
+                            {
+                                "text": (
+                                    "Extract all visible bank SMS or UPI notification text verbatim. "
+                                    "If this image is NOT a bank message or UPI payment screen, respond ONLY with NON_BANK_IMAGE."
+                                )
+                            },
+                            {
+                                "inline_data": {
+                                    "mime_type": payload.mime_type,
+                                    "data": payload.image_base64.split(",")[-1],
+                                }
+                            },
+                        ]
+                    }
+                ]
+            }
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                resp = await client.post(url, json=body)
+                if resp.is_success:
+                    data = resp.json()
+                    cand = (
+                        data.get("candidates", [{}])[0]
+                        .get("content", {})
+                        .get("parts", [{}])[0]
+                        .get("text", "")
+                        .strip()
+                    )
+                    if cand:
+                        extracted = "" if "NON_BANK_IMAGE" in cand else cand
+        except Exception as exc:
+            logger.warning("Gemini Vision call failed, using extracted fallback: %s", exc)
+
+    if not extracted:
+        analysis = analyze_bank_sms(
+            sms_text="non-bank image upload",
+            language=payload.language,
+            dues=dues.clients,
+            question=payload.question,
+        )
+        return _persist_or_return_bank_alert("", analysis)
+
+    analysis = analyze_bank_sms(
+        sms_text=extracted,
+        language=payload.language,
+        dues=dues.clients,
+        question=payload.question,
+    )
+    return _persist_or_return_bank_alert(extracted, analysis)
 
 
 @app.post("/api/demo/reset")
@@ -369,6 +468,7 @@ async def generate_tts(payload: TTSRequest) -> Response:
             headers={"Cache-Control": "public, max-age=3600"},
         )
     except Exception as exc:
+        logger.warning("Neural TTS synthesis failed for lang=%s: %s", payload.language, exc)
         raise HTTPException(status_code=503, detail=f"Neural TTS unavailable: {exc}") from exc
 
 

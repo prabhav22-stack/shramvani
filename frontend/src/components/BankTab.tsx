@@ -1,13 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   ImagePlus,
   Info,
-  Search,
   ShieldAlert,
   ShieldCheck,
   Volume2,
@@ -15,12 +13,19 @@ import {
 import { TRANSLATIONS } from "../i18n/translations";
 import { BankAlert, LanguageCode } from "../types";
 import { formatINR, formatRelativeDateTime } from "../utils/format";
-import { extractTextFromScreenshot } from "../utils/ocr";
+import { blobToBase64, extractTextFromScreenshot } from "../utils/ocr";
 
 interface BankTabProps {
   language: LanguageCode;
   alerts: BankAlert[];
+  apiKeySet?: boolean;
   onAnalyzeSms: (smsText: string, question?: string) => Promise<BankAlert>;
+  onAnalyzeImage?: (payload: {
+    image_base64: string;
+    mime_type: string;
+    extracted_text?: string;
+    question?: string;
+  }) => Promise<BankAlert>;
   onMarkPaidFromMatch: (cardId: number, amount: number, clientName: string) => Promise<void>;
   onSpeak: (text: string, opts?: { urgent?: boolean }) => void;
 }
@@ -49,7 +54,9 @@ const SAMPLE_CHIPS = [
 export const BankTab: React.FC<BankTabProps> = ({
   language,
   alerts,
+  apiKeySet = false,
   onAnalyzeSms,
+  onAnalyzeImage,
   onMarkPaidFromMatch,
   onSpeak,
 }) => {
@@ -57,13 +64,10 @@ export const BankTab: React.FC<BankTabProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [scanning, setScanning] = useState(false);
-  const [scanProgress, setScanProgress] = useState(0);
-  const [ocrError, setOcrError] = useState<string | null>(null);
-  const [extractedText, setExtractedText] = useState("");
-  const [showExtractedAccordion, setShowExtractedAccordion] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [checkProgress, setCheckProgress] = useState(0);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
-  const [isDragging, setIsDragging] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [expandedSmsIds, setExpandedSmsIds] = useState<Record<number, boolean>>({});
 
@@ -78,7 +82,12 @@ export const BankTab: React.FC<BankTabProps> = ({
     if (!target) return;
     setAnalyzing(true);
     try {
-      await onAnalyzeSms(target, question.trim() || undefined);
+      const alert = await onAnalyzeSms(target, question.trim() || undefined);
+      if (alert.category === "not_bank") {
+        setNoticeMsg(alert.plain_summary);
+      } else {
+        setNoticeMsg(null);
+      }
       setQuestion("");
     } finally {
       setAnalyzing(false);
@@ -89,49 +98,43 @@ export const BankTab: React.FC<BankTabProps> = ({
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     const objUrl = URL.createObjectURL(file);
     setPreviewUrl(objUrl);
-    setOcrError(null);
-    setScanning(true);
-    setScanProgress(5);
-    setExtractedText("");
+    setNoticeMsg(null);
+    setChecking(true);
+    setCheckProgress(8);
 
     try {
-      const text = await extractTextFromScreenshot(file, (pct) => setScanProgress(pct));
-      if (!text || text.replace(/[^A-Za-z0-9]/g, "").length < 6) {
-        setOcrError(t.ocrRetryMsg);
-        onSpeak(t.ocrRetryMsg);
-        setShowExtractedAccordion(false);
+      if (apiKeySet && onAnalyzeImage) {
+        setCheckProgress(35);
+        const imageBase64 = await blobToBase64(file);
+        setCheckProgress(75);
+        const alert = await onAnalyzeImage({
+          image_base64: imageBase64,
+          mime_type: file.type || "image/png",
+          question: question.trim() || undefined,
+        });
+        setCheckProgress(100);
+        if (alert.category === "not_bank") {
+          setNoticeMsg(alert.plain_summary);
+        }
+        setQuestion("");
         return;
       }
-      setExtractedText(text);
-      setShowExtractedAccordion(false);
-      await handleAnalyzeText(text);
+
+      const extracted = await extractTextFromScreenshot(file, (pct) => setCheckProgress(pct));
+      const cleanAlnum = extracted.text.replace(/[^A-Za-z0-9\u0900-\u097F]/g, "");
+      if (!extracted.text || cleanAlnum.length < 12 || extracted.confidence < 35) {
+        setNoticeMsg(t.ocrRetryMsg);
+        onSpeak(t.ocrRetryMsg);
+        return;
+      }
+      await handleAnalyzeText(extracted.text);
     } catch {
-      setOcrError(t.ocrRetryMsg);
+      setNoticeMsg(t.ocrRetryMsg);
       onSpeak(t.ocrRetryMsg);
     } finally {
-      setScanning(false);
+      setChecking(false);
     }
   };
-
-  // Support Ctrl+V image paste anywhere on Bank tab
-  useEffect(() => {
-    const onPaste = (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type.startsWith("image/")) {
-          const blob = items[i].getAsFile();
-          if (blob) {
-            e.preventDefault();
-            processScreenshotFile(blob);
-            break;
-          }
-        }
-      }
-    };
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  });
 
   const toggleOriginalSms = (id: number) => {
     setExpandedSmsIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -150,28 +153,28 @@ export const BankTab: React.FC<BankTabProps> = ({
   const chargeCount = alerts.filter((a) => a.category === "charge").length;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3.5">
       {/* 1. Compact Visual Golden UPI Rule Strip + Guardian Summary */}
-      <section className="rounded-2xl bg-[#0E3A35] text-[#FFFDF8] p-3 border border-[#E2B55A]/30 shadow-sm space-y-2">
+      <section className="rounded-[16px] bg-white text-[#0F172A] p-3 border border-[#E2E8F0] shadow-[0_4px_14px_rgba(15,23,42,0.04)] space-y-2">
         <div className="grid grid-cols-2 gap-2 text-[11px] font-bold">
-          <div className="rounded-xl bg-emerald-500/15 border border-emerald-400/30 px-2.5 py-1.5 flex items-center gap-1.5 text-emerald-200 leading-snug">
+          <div className="rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] px-2.5 py-2 flex items-center gap-1.5 text-[#15803D] leading-snug">
             <span className="shrink-0">✅</span>
             <span>{t.upiRuleSafe}</span>
           </div>
-          <div className="rounded-xl bg-rose-500/20 border border-rose-400/35 px-2.5 py-1.5 flex items-center gap-1.5 text-rose-200 leading-snug">
+          <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-2.5 py-2 flex items-center gap-1.5 text-[#DC2626] leading-snug">
             <span className="shrink-0">🚫</span>
             <span>{t.upiRuleDanger}</span>
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#CBE3E0] px-0.5">
+        <div className="flex items-center justify-between text-[11px] font-semibold text-[#475569] px-1">
           <span className="inline-flex items-center gap-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-[#FCD34D]" />
+            <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A]" />
             <span>
               {scamCount} {t.guardianFraudsLabel}
             </span>
           </span>
-          <span>•</span>
+          <span className="text-[#CBD5E1]">•</span>
           <span>
             ⚠️ {chargeCount} {t.guardianChargesLabel}
           </span>
@@ -180,17 +183,17 @@ export const BankTab: React.FC<BankTabProps> = ({
 
       {/* 2. Full-Width RED UPI COLLECT SCAM SHIELD */}
       {latestScam && (
-        <div className="rounded-2xl bg-gradient-to-br from-[#B91C3C] to-[#881337] text-white p-4 shadow-xl ring-4 ring-[#F6C3CE] space-y-2.5 animate-scamPulse">
+        <div className="rounded-[16px] bg-gradient-to-br from-[#DC2626] to-[#991B1B] text-white p-4 shadow-xl ring-4 ring-[#FECACA] space-y-2.5 animate-scamPulse">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <ShieldAlert className="w-6 h-6 text-[#FCD34D] animate-pulse" />
+              <ShieldAlert className="w-6 h-6 text-[#FDE047] animate-pulse" />
             </div>
             <div className="min-w-0">
               <div className="font-extrabold text-[15px] tracking-wide leading-snug">
                 {t.scamWarningTitle}
               </div>
-              {latestScam.amount && (
-                <div className="text-xs font-bold text-rose-100 tabular-nums mt-0.5">
+              {latestScam.amount !== null && (
+                <div className="text-xs font-bold text-rose-100 tabular-nums whitespace-nowrap mt-0.5">
                   {formatINR(latestScam.amount)}
                 </div>
               )}
@@ -198,7 +201,7 @@ export const BankTab: React.FC<BankTabProps> = ({
           </div>
 
           <div className="bg-black/25 rounded-xl p-2.5 flex items-center gap-2 border border-white/15">
-            <span className="text-sm font-extrabold text-[#FCD34D] shrink-0">✕</span>
+            <span className="text-sm font-extrabold text-[#FDE047] shrink-0">✕</span>
             <span className="text-xs font-extrabold text-white leading-snug">
               {t.scamPinRule}
             </span>
@@ -210,8 +213,10 @@ export const BankTab: React.FC<BankTabProps> = ({
 
           <button
             type="button"
-            onClick={() => onSpeak(latestScam.plain_summary, { urgent: true })}
-            className="w-full h-11 px-4 rounded-xl bg-white hover:bg-rose-50 text-[#9F1239] font-extrabold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors"
+            onClick={() =>
+              onSpeak(latestScam.speech_text || latestScam.plain_summary, { urgent: true })
+            }
+            className="w-full h-11 px-4 rounded-[12px] bg-white hover:bg-rose-50 text-[#B91C1C] font-extrabold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors"
           >
             <Volume2 className="w-4 h-4" />
             <span>{t.replayWarning}</span>
@@ -221,20 +226,20 @@ export const BankTab: React.FC<BankTabProps> = ({
 
       {/* 3. Auto-Matched Credit 1-Tap Action Card */}
       {latestMatchedCredit && latestMatchedCredit.matched_card_id && (
-        <div className="rounded-2xl bg-[#E9F7F1] border-2 border-[#0D7A52] p-3.5 shadow-md space-y-2.5 animate-slideUp">
+        <div className="rounded-[16px] bg-[#F0FDF4] border-2 border-[#16A34A] p-3.5 shadow-md space-y-2.5 animate-slideUp">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[#064E3B] font-extrabold text-sm">
-              <CheckCircle2 className="w-5 h-5 text-[#0D7A52] shrink-0" />
+            <div className="flex items-center gap-2 text-[#15803D] font-bold text-sm">
+              <CheckCircle2 className="w-5 h-5 text-[#16A34A] shrink-0" />
               <span>{t.autoMatchedLabel}</span>
             </div>
-            <span className="text-base font-extrabold text-[#0D7A52] tabular-nums">
+            <span className="text-base font-extrabold text-[#16A34A] tabular-nums whitespace-nowrap">
               {formatINR(
                 latestMatchedCredit.amount || latestMatchedCredit.matched_pending_amount || 0
               )}
             </span>
           </div>
 
-          <div className="text-xs font-semibold text-[#065F46] leading-relaxed">
+          <div className="text-xs font-medium text-[#166534] leading-relaxed">
             {latestMatchedCredit.matched_client_name} — {latestMatchedCredit.plain_summary}
           </div>
 
@@ -247,7 +252,7 @@ export const BankTab: React.FC<BankTabProps> = ({
                 latestMatchedCredit.matched_client_name || "Client"
               )
             }
-            className="w-full h-11 px-4 rounded-xl bg-[#0D7A52] hover:bg-[#096241] text-white font-extrabold text-xs shadow-sm flex items-center justify-center gap-2 transition-colors"
+            className="w-full h-11 px-4 rounded-[12px] bg-[#16A34A] hover:bg-[#15803D] text-white font-bold text-xs shadow-sm flex items-center justify-center gap-2 transition-colors"
           >
             <CheckCircle2 className="w-4 h-4" />
             <span>
@@ -261,18 +266,8 @@ export const BankTab: React.FC<BankTabProps> = ({
         </div>
       )}
 
-      {/* 4. Visual Screenshot Upload & Real Browser OCR Scanner (NO raw SMS box!) */}
-      <div className="rounded-2xl bg-white border border-[#EAE3D7] p-3.5 shadow-[0_2px_8px_rgba(28,25,23,0.04)] space-y-3">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-xl bg-[#FCECE6] text-[#D94E28] flex items-center justify-center shrink-0">
-            <Camera className="w-4 h-4" />
-          </div>
-          <h2 className="text-sm font-extrabold text-[#1C1917] leading-snug">
-            {t.bankShieldHeading}
-          </h2>
-        </div>
-
-        {/* Dropzone / Upload Trigger */}
+      {/* 4. Clean, Zero-Jargon Screenshot Upload Card */}
+      <div className="rounded-[16px] bg-white border border-[#E2E8F0] p-4 shadow-[0_4px_14px_rgba(15,23,42,0.05)] space-y-3">
         <input
           ref={fileInputRef}
           type="file"
@@ -285,132 +280,74 @@ export const BankTab: React.FC<BankTabProps> = ({
           }}
         />
 
-        <div
-          role="button"
-          tabIndex={0}
+        <button
+          type="button"
           onClick={() => fileInputRef.current?.click()}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              fileInputRef.current?.click();
-            }
-          }}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setIsDragging(false);
-            const f = e.dataTransfer.files?.[0];
-            if (f && f.type.startsWith("image/")) {
-              processScreenshotFile(f);
-            }
-          }}
-          className={`rounded-2xl border-2 border-dashed p-4 text-center cursor-pointer transition-all ${
-            isDragging
-              ? "border-[#D94E28] bg-[#FFF1EE]"
-              : "border-[#D8CEBE] hover:border-[#D94E28] bg-[#F7F4EE]"
-          }`}
+          disabled={checking || analyzing}
+          className="w-full rounded-[16px] border border-[#E2E8F0] hover:border-[#1D4ED8]/50 bg-[#F8FAFC] hover:bg-[#EFF6FF]/40 p-4 text-center transition-all flex flex-col items-center gap-2"
         >
           {previewUrl ? (
-            <div className="space-y-2.5">
-              <div className="relative mx-auto max-w-[200px] rounded-xl overflow-hidden border border-[#EAE3D7] bg-white shadow-sm">
+            <div className="w-full space-y-2.5">
+              <div className="relative mx-auto max-w-[200px] rounded-xl overflow-hidden border border-[#E2E8F0] bg-white shadow-sm">
                 <img
                   src={previewUrl}
-                  alt="Uploaded Bank Screenshot"
+                  alt="Uploaded Screenshot"
                   className="w-full max-h-36 object-contain"
                 />
-                {scanning && (
-                  <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#D94E28] via-[#FCD34D] to-[#0D7A52] animate-pulse" />
-                )}
               </div>
 
-              {scanning ? (
-                <div className="space-y-1">
-                  <div className="text-xs font-extrabold text-[#0E3A35]">
-                    {t.ocrScanningText} {scanProgress}%
+              {checking ? (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold text-[#1D4ED8]">
+                    {t.ocrScanningText} {checkProgress}%
                   </div>
-                  <div className="h-1.5 w-full rounded-full bg-[#EAE3D7] overflow-hidden">
+                  <div className="h-1.5 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
                     <div
-                      className="h-full bg-[#D94E28] transition-all duration-200"
-                      style={{ width: `${scanProgress}%` }}
+                      className="h-full bg-[#1D4ED8] transition-all duration-200"
+                      style={{ width: `${checkProgress}%` }}
                     />
                   </div>
                 </div>
               ) : (
-                <div className="text-[11px] font-bold text-[#D94E28]">{t.ocrUploadTitle}</div>
+                <div className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[12px] bg-[#1D4ED8] text-white text-xs font-bold shadow-sm">
+                  <ImagePlus className="w-4 h-4" />
+                  <span>{t.ocrUploadTitle}</span>
+                </div>
               )}
             </div>
           ) : (
-            <div className="flex flex-col items-center gap-1.5 py-1">
-              <div className="w-11 h-11 rounded-2xl bg-white border border-[#EAE3D7] text-[#D94E28] flex items-center justify-center shadow-sm">
-                <ImagePlus className="w-5 h-5" />
+            <>
+              <div className="w-12 h-12 rounded-2xl bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shadow-sm">
+                <ImagePlus className="w-6 h-6" />
               </div>
-              <div className="text-xs font-extrabold text-[#1C1917]">{t.ocrUploadTitle}</div>
-              <div className="text-[11px] text-[#78716C]">{t.ocrUploadSub}</div>
-            </div>
+              <div className="text-sm font-bold text-[#0F172A]">{t.ocrUploadTitle}</div>
+              <div className="text-xs text-[#64748B] max-w-[260px] leading-snug">
+                {t.ocrUploadSub}
+              </div>
+            </>
           )}
-        </div>
+        </button>
 
-        {/* OCR Retry Error */}
-        {ocrError && (
-          <div className="rounded-xl bg-[#FEF3C7] border border-[#F59E0B] p-2.5 text-xs font-bold text-[#92400E] flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>{ocrError}</span>
+        {/* Honest Non-Bank / Clarity Feedback Banner */}
+        {noticeMsg && (
+          <div className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] p-3 text-xs font-semibold text-[#92400E] flex items-start gap-2 animate-slideUp">
+            <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
+            <span className="leading-relaxed">{noticeMsg}</span>
           </div>
         )}
 
-        {/* Optional Question Input */}
+        {/* Optional Voice / Text Question Input */}
         <input
           type="text"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           placeholder={t.askQuestionPlaceholder}
-          className="w-full rounded-xl border border-[#DFD5C5] bg-[#F7F4EE] focus:bg-white px-3 py-2 text-xs text-[#1C1917] focus:outline-none focus:ring-2 focus:ring-[#D94E28]"
+          className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white px-3 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
         />
 
-        {/* Collapsible Extracted Text Accordion (ONLY shown after OCR succeeds) */}
-        {extractedText && (
-          <div className="rounded-xl border border-[#EAE3D7] bg-[#F7F4EE] overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowExtractedAccordion((v) => !v)}
-              className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-bold text-[#44403C]"
-            >
-              <span>{t.ocrExtractedAccordion}</span>
-              {showExtractedAccordion ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </button>
-            {showExtractedAccordion && (
-              <div className="p-2.5 pt-0 space-y-2">
-                <textarea
-                  rows={3}
-                  value={extractedText}
-                  onChange={(e) => setExtractedText(e.target.value)}
-                  className="w-full rounded-xl border border-[#DFD5C5] bg-white px-2.5 py-2 text-xs text-[#1C1917] focus:outline-none focus:ring-2 focus:ring-[#D94E28]"
-                />
-                <button
-                  type="button"
-                  disabled={analyzing || !extractedText.trim()}
-                  onClick={() => handleAnalyzeText(extractedText)}
-                  className="w-full h-9 rounded-xl bg-[#0E3A35] hover:bg-[#134741] text-white font-bold text-xs flex items-center justify-center gap-1.5"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span>{t.ocrAnalyzeExtractedBtn}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Quick Sample Alert Chips */}
-        <div className="pt-1 border-t border-[#EAE3D7] space-y-1.5">
-          <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#78716C]">
+        {/* Quick 1-Tap Sample Alert Cards */}
+        <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
+          <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
             {t.ocrSampleHeading}
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -422,10 +359,10 @@ export const BankTab: React.FC<BankTabProps> = ({
                 onClick={() => handleAnalyzeText(chip.sms)}
                 className={`px-2.5 py-1.5 rounded-full text-[11px] font-bold border transition-colors flex items-center gap-1 ${
                   chip.id === "scam"
-                    ? "bg-[#FDF0F2] border-[#F6C3CE] text-[#B91C3C] hover:bg-[#FADBE0]"
+                    ? "bg-[#FEF2F2] border-[#FECACA] text-[#DC2626] hover:bg-[#FEE2E2]"
                     : chip.id === "credit"
-                    ? "bg-[#E9F7F1] border-[#B7E4D1] text-[#0D7A52] hover:bg-[#D1EFE3]"
-                    : "bg-[#FEF3C7] border-[#F59E0B]/40 text-[#92400E] hover:bg-[#FDE68A]"
+                    ? "bg-[#F0FDF4] border-[#BBF7D0] text-[#16A34A] hover:bg-[#DCFCE7]"
+                    : "bg-[#FFFBEB] border-[#FDE68A] text-[#D97706] hover:bg-[#FEF3C7]"
                 }`}
               >
                 <span>{chip.icon}</span>
@@ -443,36 +380,36 @@ export const BankTab: React.FC<BankTabProps> = ({
           const { dateGroup, timeLabel } = formatRelativeDateTime(alert.created_at, language);
 
           const cardCls = alert.is_scam
-            ? "border-[#F6C3CE] bg-[#FDF0F2]"
+            ? "border-[#FECACA] bg-[#FEF2F2]"
             : alert.category === "credit"
-            ? "border-[#B7E4D1] bg-[#E9F7F1]"
+            ? "border-[#BBF7D0] bg-[#F0FDF4]"
             : alert.category === "charge"
-            ? "border-[#F59E0B]/40 bg-[#FFFBEB]"
-            : "border-[#C7D5F7] bg-[#EEF2FC]";
+            ? "border-[#FDE68A] bg-[#FFFBEB]"
+            : "border-[#E2E8F0] bg-white";
 
           const iconEl = alert.is_scam ? (
-            <ShieldAlert className="w-4 h-4 text-[#B91C3C] shrink-0" />
+            <ShieldAlert className="w-4 h-4 text-[#DC2626] shrink-0" />
           ) : alert.category === "credit" ? (
-            <CheckCircle2 className="w-4 h-4 text-[#0D7A52] shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
           ) : alert.category === "charge" ? (
-            <AlertTriangle className="w-4 h-4 text-[#B45309] shrink-0" />
+            <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0" />
           ) : (
-            <Info className="w-4 h-4 text-[#2447A8] shrink-0" />
+            <Info className="w-4 h-4 text-[#1D4ED8] shrink-0" />
           );
 
           return (
             <div
               key={alert.id}
-              className={`rounded-2xl border p-3.5 shadow-[0_2px_8px_rgba(28,25,23,0.04)] space-y-2 ${cardCls}`}
+              className={`rounded-[16px] border p-3.5 shadow-[0_2px_8px_rgba(15,23,42,0.03)] space-y-2 ${cardCls}`}
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   {iconEl}
-                  <span className="text-[11px] font-extrabold uppercase text-[#44403C]">
+                  <span className="text-[11px] font-bold uppercase text-[#475569]">
                     {alert.category}
                   </span>
                   {alert.amount !== null && (
-                    <span className="text-base font-extrabold text-[#1C1917] tabular-nums">
+                    <span className="text-base font-extrabold text-[#0F172A] tabular-nums whitespace-nowrap">
                       {formatINR(alert.amount)}
                     </span>
                   )}
@@ -480,19 +417,21 @@ export const BankTab: React.FC<BankTabProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onSpeak(alert.plain_summary, { urgent: alert.is_scam })}
+                  onClick={() =>
+                    onSpeak(alert.speech_text || alert.plain_summary, { urgent: alert.is_scam })
+                  }
                   aria-label={t.listenAloud}
-                  className="w-9 h-9 rounded-full bg-white border border-[#EAE3D7] hover:bg-[#FCECE6] text-[#D94E28] flex items-center justify-center shrink-0 shadow-sm transition-colors"
+                  className="w-9 h-9 rounded-full bg-white border border-[#E2E8F0] hover:border-[#1D4ED8] text-[#1D4ED8] flex items-center justify-center shrink-0 shadow-sm transition-colors"
                 >
                   <Volume2 className="w-4 h-4" />
                 </button>
               </div>
 
-              <p className="text-xs font-semibold text-[#1C1917] leading-relaxed">
+              <p className="text-xs font-medium text-[#0F172A] leading-relaxed">
                 {alert.plain_summary}
               </p>
 
-              <div className="flex items-center justify-between text-[10px] text-[#78716C] pt-0.5">
+              <div className="flex items-center justify-between text-[10px] text-[#64748B] pt-0.5">
                 <span>
                   {dateGroup}
                   {timeLabel ? ` • ${timeLabel}` : ""}
@@ -500,7 +439,7 @@ export const BankTab: React.FC<BankTabProps> = ({
                 <button
                   type="button"
                   onClick={() => toggleOriginalSms(alert.id)}
-                  className="inline-flex items-center gap-1 font-bold text-[#44403C] hover:text-[#1C1917]"
+                  className="inline-flex items-center gap-1 font-bold text-[#475569] hover:text-[#0F172A]"
                 >
                   <span>{t.originalSmsLabel}</span>
                   {isExpanded ? (
@@ -512,7 +451,7 @@ export const BankTab: React.FC<BankTabProps> = ({
               </div>
 
               {isExpanded && (
-                <div className="text-[11px] font-mono text-[#57534E] bg-white rounded-xl px-3 py-2 border border-[#EAE3D7]">
+                <div className="text-[11px] font-mono text-[#475569] bg-white rounded-xl px-3 py-2 border border-[#E2E8F0]">
                   "{alert.raw_text}"
                 </div>
               )}

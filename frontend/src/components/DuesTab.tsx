@@ -243,60 +243,62 @@ export const DuesTab: React.FC<DuesTabProps> = ({
         </div>
       )}
 
-      {/* 2. Personalized Heritage Peacock-Teal & Gold Passbook */}
+      {/* 2. Personalized Trust & Clarity Verified Income Passbook */}
       {pb && (
-        <section className="rounded-2xl bg-gradient-to-br from-[#0E3A35] via-[#134741] to-[#17544D] text-[#FFFDF8] p-4 shadow-lg border border-[#E2B55A]/45 relative overflow-hidden no-print">
-          <div className="absolute inset-1.5 rounded-[12px] border border-[#E2B55A]/20 pointer-events-none" />
+        <section className="rounded-[16px] bg-white text-[#0F172A] p-4 shadow-[0_12px_28px_-4px_rgba(15,23,42,0.08)] border border-[#E2E8F0] relative overflow-hidden no-print">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#1D4ED8] via-[#0D9488] to-[#16A34A]" />
 
           <button
             type="button"
             onClick={() => setPassbookOpen((v) => !v)}
-            className="w-full flex items-center justify-between text-left relative"
+            className="w-full flex items-center justify-between text-left relative pt-0.5"
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-[#E2B55A]/20 border border-[#E2B55A]/40 flex items-center justify-center text-[#FCD34D] shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] flex items-center justify-center text-[#1D4ED8] shrink-0">
                 <Award className="w-5 h-5" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-extrabold truncate">{t.incomePassbookTitle}</span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold">
+                  <span className="text-sm font-bold text-[#0F172A] truncate">
+                    {t.incomePassbookTitle}
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F0FDF4] border border-[#BBF7D0] text-[#16A34A] text-[10px] font-bold">
                     <ShieldCheck className="w-3 h-3" />
                     {t.verifiedLabel}
                   </span>
                 </div>
-                <div className="text-[11px] text-[#CBE3E0] mt-0.5 truncate">
+                <div className="text-[11px] text-[#64748B] mt-0.5 truncate">
                   {workerProfile.name ? `${workerProfile.name} • ` : ""}
                   ID: SV-2026-IN • {pb.month_label}
                 </div>
               </div>
             </div>
             {passbookOpen ? (
-              <ChevronUp className="w-4 h-4 text-[#CBE3E0] shrink-0" />
+              <ChevronUp className="w-4 h-4 text-[#64748B] shrink-0" />
             ) : (
-              <ChevronDown className="w-4 h-4 text-[#CBE3E0] shrink-0" />
+              <ChevronDown className="w-4 h-4 text-[#64748B] shrink-0" />
             )}
           </button>
 
           {passbookOpen && (
-            <div className="mt-3 pt-3 border-t border-[#E2B55A]/20 space-y-3 relative">
+            <div className="mt-3 pt-3 border-t border-[#E2E8F0] space-y-3 relative">
               <div className="flex items-baseline justify-between gap-2">
                 <div>
-                  <div className="text-[11px] text-[#CBE3E0]">{t.amountHintEarned}</div>
-                  <div className="text-3xl font-extrabold text-emerald-300 tabular-nums mt-0.5">
+                  <div className="text-[11px] font-medium text-[#64748B]">{t.amountHintEarned}</div>
+                  <div className="text-3xl font-extrabold text-[#16A34A] tabular-nums whitespace-nowrap mt-0.5">
                     {formatINR(pb.total_confirmed_earnings)}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <div className="bg-white/10 rounded-xl px-3 py-1.5 text-center border border-white/10">
-                    <div className="text-[10px] text-[#CBE3E0]">{t.jobsLabel}</div>
-                    <div className="text-sm font-extrabold text-white tabular-nums">
+                  <div className="bg-[#F8FAFC] rounded-xl px-3 py-1.5 text-center border border-[#E2E8F0]">
+                    <div className="text-[10px] text-[#64748B]">{t.jobsLabel}</div>
+                    <div className="text-sm font-bold text-[#0F172A] tabular-nums">
                       {pb.total_verified_jobs}
                     </div>
                   </div>
-                  <div className="bg-white/10 rounded-xl px-3 py-1.5 text-center border border-white/10">
-                    <div className="text-[10px] text-[#CBE3E0]">{t.clientsLabel}</div>
-                    <div className="text-sm font-extrabold text-[#FCD34D] tabular-nums">
+                  <div className="bg-[#F8FAFC] rounded-xl px-3 py-1.5 text-center border border-[#E2E8F0]">
+                    <div className="text-[10px] text-[#64748B]">{t.clientsLabel}</div>
+                    <div className="text-sm font-bold text-[#1D4ED8] tabular-nums">
                       {pb.active_clients}
                     </div>
                   </div>
@@ -307,7 +309,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                 <button
                   type="button"
                   onClick={handleDownloadPassbook}
-                  className="flex-1 h-10 px-3 rounded-xl bg-[#E2B55A] hover:bg-[#D4A446] text-[#1C1917] font-extrabold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                  className="flex-1 h-10 px-3 rounded-[12px] bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{t.downloadReceipt}</span>
@@ -315,7 +317,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="h-10 px-3.5 rounded-xl bg-white/12 hover:bg-white/20 border border-white/15 text-white font-bold text-xs flex items-center gap-1.5"
+                  className="h-10 px-3.5 rounded-[12px] bg-[#F1F5F9] hover:bg-[#E2E8F0] border border-[#E2E8F0] text-[#0F172A] font-bold text-xs flex items-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>{t.printPassbook}</span>
@@ -328,7 +330,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
 
       {/* 3. Client Pending Dues List */}
       <section className="no-print">
-        <h2 className="text-[11px] font-extrabold uppercase tracking-wider text-[#57534E] mb-2">
+        <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] mb-2">
           {t.pendingDuesHeading}
         </h2>
 
@@ -341,7 +343,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
             return (
               <div
                 key={client.card_id}
-                className="rounded-2xl bg-white border border-[#EAE3D7] p-3.5 shadow-[0_2px_8px_rgba(28,25,23,0.04)] space-y-2.5"
+                className="rounded-[16px] bg-white border border-[#E2E8F0] p-3.5 shadow-[0_4px_14px_rgba(15,23,42,0.04)] space-y-2.5"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -351,29 +353,28 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                       <TradeIcon iconKey={tradeMeta.iconKey} className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
-                      <div className="font-extrabold text-[15px] text-[#1C1917] truncate">
+                      <div className="font-bold text-[15px] text-[#0F172A] truncate">
                         {client.client_name}
                       </div>
-                      <div className="text-xs text-[#78716C] truncate">
-                        {tradeMeta.label} • {formatINR(client.daily_rate)}/{t.perDayUnit} •{" "}
-                        {payoutText}
+                      <div className="text-xs text-[#64748B] truncate">
+                        {tradeMeta.label} • <span className="whitespace-nowrap">{formatINR(client.daily_rate)}/{t.perDayUnit}</span> • {payoutText}
                       </div>
                     </div>
                   </div>
 
                   <div className="text-right shrink-0">
                     <span
-                      className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
                         settled
-                          ? "bg-[#E9F7F1] text-[#0D7A52]"
-                          : "bg-[#FEF3C7] text-[#92400E]"
+                          ? "bg-[#F0FDF4] text-[#16A34A]"
+                          : "bg-[#FFFBEB] text-[#D97706]"
                       }`}
                     >
                       {settled ? t.settledLabel : t.badgePending}
                     </span>
                     <div
-                      className={`text-xl font-extrabold tabular-nums mt-0.5 ${
-                        settled ? "text-[#0D7A52]" : "text-[#1C1917]"
+                      className={`text-xl font-extrabold tabular-nums whitespace-nowrap mt-0.5 ${
+                        settled ? "text-[#16A34A]" : "text-[#D97706]"
                       }`}
                     >
                       {formatINR(client.net_pending)}
@@ -381,26 +382,26 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                   </div>
                 </div>
 
-                <div className="bg-[#F7F4EE] border border-[#EAE3D7] rounded-xl p-2 grid grid-cols-3 text-center divide-x divide-[#EAE3D7] text-xs">
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-2 grid grid-cols-3 text-center divide-x divide-[#E2E8F0] text-xs">
                   <div className="px-1">
-                    <div className="text-[10px] font-semibold text-[#78716C]">
+                    <div className="text-[10px] font-semibold text-[#64748B]">
                       {t.badgeEarned} ({client.total_days} {t.perDayUnit})
                     </div>
-                    <div className="font-extrabold text-[#0D7A52] tabular-nums mt-0.5">
+                    <div className="font-bold text-[#16A34A] tabular-nums whitespace-nowrap mt-0.5">
                       +{formatINR(client.total_earnings)}
                     </div>
                   </div>
                   <div className="px-1">
-                    <div className="text-[10px] font-semibold text-[#78716C]">{t.badgeParts}</div>
-                    <div className="font-extrabold text-[#2447A8] tabular-nums mt-0.5">
+                    <div className="text-[10px] font-semibold text-[#64748B]">{t.badgeParts}</div>
+                    <div className="font-bold text-[#1D4ED8] tabular-nums whitespace-nowrap mt-0.5">
                       +{formatINR(client.total_parts)}
                     </div>
                   </div>
                   <div className="px-1">
-                    <div className="text-[10px] font-semibold text-[#78716C]">
+                    <div className="text-[10px] font-semibold text-[#64748B]">
                       {t.badgeAdvance}
                     </div>
-                    <div className="font-extrabold text-[#B91C3C] tabular-nums mt-0.5">
+                    <div className="font-bold text-[#DC2626] tabular-nums whitespace-nowrap mt-0.5">
                       -{formatINR(client.total_advances)}
                     </div>
                   </div>
@@ -409,10 +410,10 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => openModalWithSpeech(client)}
-                  className={`w-full h-11 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors ${
+                  className={`w-full h-11 px-4 rounded-[12px] font-bold text-xs flex items-center justify-center gap-2 transition-colors ${
                     settled
-                      ? "bg-[#F7F4EE] hover:bg-[#EFEAE0] text-[#44403C] border border-[#EAE3D7]"
-                      : "bg-[#0E3A35] hover:bg-[#134741] text-white shadow-sm"
+                      ? "bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#475569] border border-[#E2E8F0]"
+                      : "bg-[#1D4ED8] hover:bg-[#1E40AF] text-white shadow-sm"
                   }`}
                 >
                   <span>{t.viewBillAction}</span>
@@ -433,26 +434,26 @@ export const DuesTab: React.FC<DuesTabProps> = ({
           const hasHalf = selectedClient.total_days % 1 >= 0.4;
 
           return (
-            <div className="absolute inset-0 z-50 bg-[#0D1117]/70 backdrop-blur-[2px] flex items-end justify-center p-2 no-print">
-              <div className="w-full bg-[#F7F4EE] rounded-3xl shadow-2xl border border-[#E2B55A]/40 overflow-hidden max-h-[92%] flex flex-col animate-slideUp">
+            <div className="absolute inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-[2px] flex items-end justify-center p-2 no-print">
+              <div className="w-full bg-[#F8FAFC] rounded-[24px] shadow-2xl border border-[#E2E8F0] overflow-hidden max-h-[92%] flex flex-col animate-slideUp">
                 {/* Header */}
-                <div className="bg-gradient-to-r from-[#0E3A35] to-[#134741] text-[#FFFDF8] px-4 py-3 flex items-center justify-between gap-2 shrink-0 border-b border-[#E2B55A]/30">
+                <div className="bg-white text-[#0F172A] px-4 py-3 flex items-center justify-between gap-2 shrink-0 border-b border-[#E2E8F0]">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-extrabold text-base truncate">
                         {selectedClient.client_name}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-white/15 text-[10px] font-bold text-[#FCD34D]">
+                      <span className="px-2 py-0.5 rounded-full bg-[#EFF6FF] text-[10px] font-bold text-[#1D4ED8]">
                         {tradeMeta.label}
                       </span>
                     </div>
-                    <div className="text-[11px] text-[#CBE3E0] mt-0.5">{t.receiptSubtitle}</div>
+                    <div className="text-[11px] text-[#64748B] mt-0.5">{t.receiptSubtitle}</div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => openModalWithSpeech(selectedClient)}
-                      className="px-2.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-[#FCD34D] text-xs font-bold flex items-center gap-1"
+                      className="px-2.5 py-1.5 rounded-full bg-[#F0FDFA] hover:bg-[#CCFBF1] border border-[#99F6E4] text-[#0D9488] text-xs font-bold flex items-center gap-1"
                     >
                       <Volume2 className="w-3.5 h-3.5" />
                       <span>{t.listenAloud}</span>
@@ -460,7 +461,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                     <button
                       type="button"
                       onClick={() => setSelectedClient(null)}
-                      className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-[#CBE3E0]"
+                      className="p-2 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#475569]"
                       aria-label="Close modal"
                     >
                       <X className="w-4 h-4" />

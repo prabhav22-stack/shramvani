@@ -121,6 +121,7 @@ export interface VoiceParseResponse {
   confidence: number;
   uncertain_field: "amount" | "client" | null;
   readback_text: string;
+  speech_text?: string | null;
   normalized_transcript: string;
   settlement_summary: ClientDueSummary | null;
   corrections?: SelfCorrectionItem[];
@@ -130,9 +131,10 @@ export interface VoiceParseResponse {
 export interface BankAlert {
   id: number;
   raw_text: string;
-  category: "credit" | "charge" | "scam" | "info";
+  category: "credit" | "charge" | "scam" | "info" | "not_bank";
   amount: number | null;
   plain_summary: string;
+  speech_text?: string | null;
   is_scam: boolean;
   matched_card_id: number | null;
   matched_client_name: string | null;

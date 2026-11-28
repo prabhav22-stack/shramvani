@@ -73,6 +73,18 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  analyzeBankImage: (payload: {
+    image_base64: string;
+    mime_type: string;
+    extracted_text?: string;
+    question?: string;
+    language: string;
+  }) =>
+    request<BankAlert>("/api/bank/analyze-image", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   resetDemo: () =>
     request<{ ok: boolean; message: string }>("/api/demo/reset", {
       method: "POST",

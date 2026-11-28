@@ -114,6 +114,7 @@ class VoiceParseResponse(BaseModel):
     confidence: float = 1.0
     uncertain_field: Optional[Literal["amount", "client"]] = None
     readback_text: str
+    speech_text: Optional[str] = None
     normalized_transcript: str = ""
     settlement_summary: Optional[ClientDueSummary] = None
     corrections: List[SelfCorrectionItem] = Field(default_factory=list)
@@ -142,12 +143,21 @@ class BankAnalyzeRequest(BaseModel):
     language: str = "hinglish"
 
 
+class BankImageAnalyzeRequest(BaseModel):
+    image_base64: str = Field(..., min_length=16)
+    mime_type: str = "image/png"
+    extracted_text: Optional[str] = None
+    question: Optional[str] = None
+    language: str = "hinglish"
+
+
 class BankAlertOut(BaseModel):
     id: int
     raw_text: str
-    category: Literal["credit", "charge", "scam", "info"]
+    category: Literal["credit", "charge", "scam", "info", "not_bank"]
     amount: Optional[float] = None
     plain_summary: str
+    speech_text: Optional[str] = None
     is_scam: bool
     matched_card_id: Optional[int] = None
     matched_client_name: Optional[str] = None

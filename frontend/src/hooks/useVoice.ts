@@ -65,6 +65,9 @@ export function useVoice({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [interimText, setInterimText] = useState("");
   const [lastSpokenText, setLastSpokenText] = useState("");
+  const [voiceSource, setVoiceSource] = useState<string>(
+    offline ? "Offline Browser Voice" : "Neural Voice (Swara)"
+  );
   const [silenceRemainingMs, setSilenceRemainingMs] = useState(silenceTimeoutMs);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -127,6 +130,21 @@ export function useVoice({
     setIsListening(false);
   }, [clearTimers]);
 
+  const abortListening = useCallback(() => {
+    clearTimers();
+    hasSubmittedRef.current = true;
+    transcriptBufferRef.current = "";
+    setInterimText("");
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.abort();
+      } catch {
+        // ignore
+      }
+    }
+    setIsListening(false);
+  }, [clearTimers]);
+
   const speak = useCallback(
     (
       text: string,
@@ -146,6 +164,7 @@ export function useVoice({
         muted,
         offline,
         audioElement: audioElRef.current,
+        onSourceResolved: (src) => setVoiceSource(src),
         onStart: () => setIsSpeaking(true),
         onDone: () => {
           setIsSpeaking(false);
@@ -276,11 +295,13 @@ export function useVoice({
     isSpeaking,
     interimText,
     lastSpokenText,
+    voiceSource,
     silenceRemainingMs,
     isSttSupported,
     isTtsSupported,
     startListening,
     stopListening,
+    abortListening,
     speak,
     stopSpeaking,
     replayLast,

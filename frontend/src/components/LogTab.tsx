@@ -10,10 +10,14 @@ import {
   Clock,
   CloudOff,
   Edit3,
+  FileText,
+  IndianRupee,
+  Mic,
   MicOff,
   Pencil,
   PlusCircle,
   RefreshCw,
+  RotateCcw,
   Share2,
   Users,
   Volume2,
@@ -26,6 +30,7 @@ import {
   LanguageCode,
   LedgerEntry,
   LedgerItemDraft,
+  MicState,
   OfflineQueuedTranscript,
   TabId,
   VoiceParseResponse,
@@ -54,6 +59,10 @@ interface LogTabProps {
   offlineQueue: OfflineQueuedTranscript[];
   isOffline: boolean;
   workerProfile: WorkerProfile;
+  micState?: MicState;
+  interimText?: string;
+  silenceRemainingMs?: number;
+  highlightSnapshot?: boolean;
   onOpenProfileModal: () => void;
   onQuickLogDay: (card: WorkCard) => void;
   onConfirm: (items: LedgerItemDraft[], workCard?: WorkCardCreate | null) => Promise<void>;
@@ -61,8 +70,13 @@ interface LogTabProps {
   onSpeak: (text: string) => void;
   onSyncOfflineQueue: () => void;
   onRetrySpeak: () => void;
+  onStopListening?: () => void;
+  onCancelListening?: () => void;
+  onRunPromptText?: (text: string) => void;
   onNavigateTab: (tab: TabId) => void;
 }
+
+const WAVE_DELAYS = [0, 0.15, 0.3, 0.08, 0.4, 0.22, 0.1, 0.35, 0.18];
 
 export const LogTab: React.FC<LogTabProps> = ({
   language,
@@ -73,6 +87,10 @@ export const LogTab: React.FC<LogTabProps> = ({
   offlineQueue,
   isOffline,
   workerProfile,
+  micState = "idle",
+  interimText = "",
+  silenceRemainingMs = 3000,
+  highlightSnapshot = false,
   onOpenProfileModal,
   onQuickLogDay,
   onConfirm,
@@ -80,9 +98,13 @@ export const LogTab: React.FC<LogTabProps> = ({
   onSpeak,
   onSyncOfflineQueue,
   onRetrySpeak,
+  onStopListening,
+  onCancelListening,
+  onRunPromptText,
   onNavigateTab,
 }) => {
   const t = TRANSLATIONS[language];
+  const [viewMode, setViewMode] = useState<"assistant" | "worklog">("assistant");
   const [selectedFilterCardId, setSelectedFilterCardId] = useState<number | null>(null);
   const [draftItems, setDraftItems] = useState<LedgerItemDraft[]>([]);
   const [draftCard, setDraftCard] = useState<WorkCardCreate | null>(null);
@@ -246,79 +268,174 @@ export const LogTab: React.FC<LogTabProps> = ({
     (draftCard !== null || draftItems.length > 0) &&
     !isDisambiguating;
 
-  return (
-    <div className="space-y-3">
-      {/* 1. Compact Heritage Teal Hero Khata Card (~102px tall) */}
-      <section className="rounded-2xl bg-gradient-to-br from-[#0E3A35] via-[#134741] to-[#17544D] border border-[#E2B55A]/30 text-[#FFFDF8] p-3.5 shadow-[0_6px_18px_rgba(14,58,53,0.22)] relative overflow-hidden">
-        <div className="absolute -right-7 -top-7 w-24 h-24 rounded-full border border-[#E2B55A]/15 pointer-events-none" />
+  const latestEntry = ledgerEntries[0] || null;
+  const quickPromptChips = useMemo(() => {
+    const hints = t.voiceHintsLog || [];
+    return hints.slice(0, 3);
+  }, [t.voiceHintsLog]);
 
-        {/* Top Row: Personalized Greeting + Profile Pencil + View Dues */}
-        <div className="flex items-center justify-between gap-2 relative">
-          <button
-            type="button"
-            onClick={onOpenProfileModal}
-            className="inline-flex items-center gap-1.5 min-w-0 text-left group"
-          >
-            <span className="text-[11px] font-semibold text-[#CBE3E0] group-hover:text-[#FCD34D] truncate transition-colors">
-              {getGreetingByTime(language, workerProfile.name)} • {formatShortDate(language)}
-            </span>
-            <Pencil className="w-2.5 h-2.5 text-[#CBE3E0]/75 group-hover:text-[#FCD34D] shrink-0" />
-          </button>
+  const pendingClientsCount = useMemo(() => {
+    if (!dues) return 0;
+    return dues.clients.filter((c) => c.net_pending > 0).length;
+  }, [dues]);
+
+  return (
+    <div className="space-y-3.5">
+      {/* 1. Always-Visible Glanceable 2-Column Split Snapshot Card */}
+      <section
+        className={`rounded-[16px] bg-white border p-4 transition-all duration-300 ${
+          highlightSnapshot
+            ? "border-[#16A34A] bg-[#F0FDF4]/60 shadow-[0_0_0_4px_rgba(22,163,74,0.16),0_6px_18px_rgba(15,23,42,0.06)]"
+            : "border-[#E2E8F0] shadow-[0_4px_14px_rgba(15,23,42,0.05)]"
+        }`}
+      >
+        <div className="grid grid-cols-[1fr_1px_1fr] items-center gap-3.5">
+          <div className="min-w-0">
+            <div className="text-[12px] font-medium text-[#64748B] truncate">
+              {t.badgeEarned}
+            </div>
+            <div className="text-[20px] leading-tight font-extrabold tracking-tight tabular-nums whitespace-nowrap text-[#0F172A] mt-0.5">
+              {formatINR(totals.earned)}
+            </div>
+          </div>
+
+          <div className="w-px h-9 bg-[#E2E8F0]" />
 
           <button
             type="button"
             onClick={() => onNavigateTab("dues")}
-            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FCD34D] hover:text-amber-200 transition-colors shrink-0"
+            className="min-w-0 text-left group"
           >
-            <span>{t.viewDuesLink}</span>
-            <ArrowRight className="w-3 h-3" />
+            <div className="text-[12px] font-medium text-[#64748B] group-hover:text-[#1D4ED8] flex items-center justify-between gap-1 transition-colors">
+              <span className="truncate">{t.totalPendingLabel}</span>
+              <ArrowRight className="w-3 h-3 text-[#94A3B8] group-hover:text-[#1D4ED8] shrink-0" />
+            </div>
+            <div className="text-[20px] leading-tight font-extrabold tracking-tight tabular-nums whitespace-nowrap text-[#D97706] mt-0.5">
+              {pendingClientsCount > 0
+                ? `${pendingClientsCount} (${formatINR(totals.pending)})`
+                : formatINR(totals.pending)}
+            </div>
           </button>
         </div>
 
-        {/* Middle Row: Giant Pending Total + 1-Tap Listen Readout + Jobs Count */}
-        <div className="flex items-center justify-between gap-2 mt-1.5 relative">
-          <div className="flex items-baseline gap-2 min-w-0">
-            <span className="text-[28px] leading-none font-extrabold tracking-tight tabular-nums text-[#FFFDF8]">
-              {formatINR(totals.pending)}
+        {/* Hairline Math Strip + 1-Tap Speak Balance Pill */}
+        <div className="mt-2.5 pt-2 border-t border-[#E2E8F0] flex items-center justify-between gap-2">
+          <div className="text-[11px] font-medium text-[#64748B] tabular-nums flex items-center gap-1.5 flex-wrap">
+            <span>
+              {t.badgeParts}{" "}
+              <strong className="text-[#1D4ED8] whitespace-nowrap">+{formatINR(totals.parts)}</strong>
             </span>
-            <span className="text-[11px] font-semibold text-[#CBE3E0] truncate">
-              {t.totalPendingLabel}
+            <span className="text-[#CBD5E1]">·</span>
+            <span>
+              {t.badgeAdvance}{" "}
+              <strong className="text-[#DC2626] whitespace-nowrap">
+                -{formatINR(totals.advances)}
+              </strong>
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleSpeakBalance}
-              aria-label={t.speakBalanceBtn}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/12 hover:bg-white/20 border border-[#E2B55A]/30 text-[10px] font-bold text-[#FCD34D] transition-colors"
-            >
-              <Volume2 className="w-3 h-3" />
-              <span>{t.speakBalanceBtn}</span>
-            </button>
-            <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-bold text-[#FFFDF8] tabular-nums">
-              {workCards.length} {t.activeJobsLabel}
-            </span>
-          </div>
-        </div>
-
-        {/* Bottom Transparent Math Strip */}
-        <div className="mt-2 pt-2 border-t border-white/10 flex items-center gap-2 text-[11px] font-medium text-[#CBE3E0] tabular-nums flex-wrap">
-          <span>
-            {t.badgeEarned} <strong className="text-emerald-300">{formatINR(totals.earned)}</strong>
-          </span>
-          <span className="text-white/30">·</span>
-          <span>
-            {t.badgeParts}{" "}
-            <strong className="text-sky-200">+{formatINR(totals.parts)}</strong>
-          </span>
-          <span className="text-white/30">·</span>
-          <span>
-            {t.badgeAdvance}{" "}
-            <strong className="text-rose-200">-{formatINR(totals.advances)}</strong>
-          </span>
+          <button
+            type="button"
+            onClick={handleSpeakBalance}
+            aria-label={t.speakBalanceBtn}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] text-[11px] font-bold shrink-0 transition-colors"
+          >
+            <Volume2 className="w-3 h-3" />
+            <span>{t.speakBalanceBtn}</span>
+          </button>
         </div>
       </section>
+
+      {/* Compact 2-Pill View Switcher (shown when Idle and not confirming/disambiguating) */}
+      {micState === "idle" && !showConfirmationGate && !isDisambiguating && (
+        <div className="bg-[#F1F5F9] p-1 rounded-[12px] grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            onClick={() => setViewMode("assistant")}
+            className={`h-8 rounded-[10px] text-xs font-bold transition-all ${
+              viewMode === "assistant"
+                ? "bg-white text-[#0F172A] shadow-sm"
+                : "text-[#64748B] hover:text-[#0F172A]"
+            }`}
+          >
+            {t.assistantViewTab}
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("worklog")}
+            className={`h-8 rounded-[10px] text-xs font-bold transition-all ${
+              viewMode === "worklog"
+                ? "bg-white text-[#0F172A] shadow-sm"
+                : "text-[#64748B] hover:text-[#0F172A]"
+            }`}
+          >
+            {t.workLogViewTab} ({ledgerEntries.length})
+          </button>
+        </div>
+      )}
+
+      {/* VIEW 2 — LISTENING STAGE (Electric Teal Takeover while Mic is Listening) */}
+      {micState === "listening" && (
+        <section className="rounded-[16px] bg-white border border-[#99F6E4] shadow-[0_12px_28px_-4px_rgba(13,148,136,0.14)] p-5 text-center space-y-5 animate-slideUp">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F0FDFA] text-[#0D9488] border border-[#99F6E4] text-xs font-bold">
+              <span className="w-2 h-2 rounded-full bg-[#0D9488] animate-blinkDot" />
+              <span>{t.listeningStageTitle}</span>
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-[#F1F5F9] text-[11px] font-bold text-[#0F766E] tabular-nums">
+              {(silenceRemainingMs / 1000).toFixed(1)}s
+            </span>
+          </div>
+
+          <div className="min-h-[96px] flex items-center justify-center px-2">
+            <p className="text-[24px] sm:text-[26px] leading-snug font-semibold text-[#0F172A] tracking-tight break-words">
+              {interimText ? `“${interimText}”` : t.micListening}
+              <span className="inline-block w-[2.5px] h-[24px] bg-[#0D9488] align-text-bottom ml-1 rounded-full animate-cursorBlink" />
+            </p>
+          </div>
+
+          {/* 9-bar Staggered Electric Teal Waveform */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-center gap-1.5 h-11" aria-hidden="true">
+              {WAVE_DELAYS.map((delay, i) => (
+                <span
+                  key={i}
+                  className="w-[3.5px] rounded-full bg-[#0D9488] animate-soundWave"
+                  style={{ animationDelay: `${delay}s`, height: "12px" }}
+                />
+              ))}
+            </div>
+            <div className="h-1 w-full rounded-full bg-[#CCFBF1] overflow-hidden">
+              <div
+                className="h-full bg-[#0D9488] transition-all duration-100"
+                style={{ width: `${Math.max(0, Math.min(100, (silenceRemainingMs / 3000) * 100))}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 pt-1">
+            {onCancelListening && (
+              <button
+                type="button"
+                onClick={onCancelListening}
+                className="h-12 px-4 rounded-[14px] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] text-xs font-bold transition-colors"
+              >
+                {t.cancel}
+              </button>
+            )}
+            {onStopListening && (
+              <button
+                type="button"
+                onClick={onStopListening}
+                className="flex-1 h-12 px-4 rounded-[14px] bg-[#F0FDFA] hover:bg-[#CCFBF1] border border-[#99F6E4] text-[#0D9488] text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <span>{t.doneSpeakingBtn}</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* 2. Offline Queue Banner */}
       {offlineQueue.length > 0 && (
@@ -459,49 +576,75 @@ export const LogTab: React.FC<LogTabProps> = ({
         </div>
       )}
 
-      {/* 5. Mandatory Confirmation Gate (with Visual Self-Correction Diff Pill!) */}
+      {/* 5. Trust & Clarity Confirmation Card (with Visual Self-Correction Diff & Heard-Clearly Badge) */}
       {showConfirmationGate && (
-        <div className="rounded-2xl bg-white border border-[#E2B55A] shadow-xl overflow-hidden animate-slideUp">
-          <div className="h-1 bg-gradient-to-r from-[#D94E28] via-[#D99B26] to-[#0D7A52]" />
+        <div className="rounded-[16px] bg-white border border-[#E2E8F0] shadow-[0_12px_28px_-4px_rgba(15,23,42,0.08)] overflow-hidden animate-slideUp">
+          <div className="h-1 bg-gradient-to-r from-[#1D4ED8] via-[#0D9488] to-[#16A34A]" />
 
-          <div className="p-3.5 space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E9F7F1] text-[#0D7A52] text-[11px] font-extrabold border border-[#B7E4D1]">
-                    <Check className="w-3 h-3" />
-                    {t.pleaseConfirmTitle}
+          <div className="p-4 space-y-3">
+            {/* Header Row: Category Pill + Confidence Tag + Listen Aloud */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F0FDF4] text-[#16A34A] text-[10.5px] font-bold uppercase tracking-wider border border-[#BBF7D0]">
+                  <Check className="w-3 h-3" />
+                  {t.pleaseConfirmTitle}
+                </span>
+                {(pendingParse?.confidence ?? 0.9) >= 0.85 ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F0FDFA] text-[#0D9488] text-[10.5px] font-bold border border-[#99F6E4]">
+                    <CheckCircle2 className="w-3 h-3" />
+                    {t.heardClearlyLabel}
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-[#F7F4EE] border border-[#EAE3D7] text-[#57534E] text-[10px] font-bold">
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] text-[#475569] text-[10px] font-bold">
                     {t.sayYesHint}
                   </span>
-                  {pendingParse?.corrections &&
-                    pendingParse.corrections.map((corr, idx) => (
-                      <span
-                        key={idx}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF3C7] border border-[#F59E0B]/40 text-[#92400E] text-[10px] font-extrabold tabular-nums"
-                      >
-                        <span className="line-through opacity-65">
-                          {formatINR(corr.original)}
-                        </span>
-                        <span>→</span>
-                        <span>{formatINR(corr.corrected)}</span>
-                        <span>• {t.correctionAppliedLabel}</span>
-                      </span>
-                    ))}
-                </div>
-                <p className="text-xs font-medium text-[#44403C] mt-1.5 leading-relaxed">
-                  {pendingParse?.readback_text}
-                </p>
+                )}
               </div>
               <button
                 type="button"
-                onClick={() => pendingParse && onSpeak(pendingParse.readback_text)}
-                className="w-8 h-8 rounded-full bg-[#E9F7F1] hover:bg-[#D1EFE3] text-[#0D7A52] flex items-center justify-center shrink-0"
+                onClick={() =>
+                  pendingParse && onSpeak(pendingParse.speech_text || pendingParse.readback_text)
+                }
+                className="w-8 h-8 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] flex items-center justify-center shrink-0"
                 aria-label={t.listenAloud}
               >
                 <Volume2 className="w-4 h-4" />
               </button>
+            </div>
+
+            {pendingParse?.corrections && pendingParse.corrections.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {pendingParse.corrections.map((corr, idx) => (
+                  <span
+                    key={idx}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FFFBEB] border border-[#FDE68A] text-[#D97706] text-[10.5px] font-bold tabular-nums whitespace-nowrap"
+                  >
+                    <span className="line-through opacity-65">
+                      {formatINR(corr.original)}
+                    </span>
+                    <span>→</span>
+                    <span>{formatINR(corr.corrected)}</span>
+                    <span>• {t.correctionAppliedLabel}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Trust & Clarity Hero Summary Block (32px Bold Tabular Amount + Spoken Readback) */}
+            <div className="py-3 border-y border-[#E2E8F0] space-y-1">
+              {draftItems.length > 0 && (
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#64748B]">
+                    {t.netPendingDueLabel}
+                  </span>
+                  <span className="text-[30px] leading-none font-extrabold text-[#0F172A] tabular-nums whitespace-nowrap shrink-0 tracking-tight">
+                    {formatINR(computeDraftNet(draftItems))}
+                  </span>
+                </div>
+              )}
+              <p className="text-xs font-medium text-[#475569] leading-relaxed">
+                {pendingParse?.readback_text}
+              </p>
             </div>
 
             {draftCard &&
@@ -679,17 +822,10 @@ export const LogTab: React.FC<LogTabProps> = ({
                     </div>
                   );
                 })}
-
-                <div className="rounded-xl bg-[#F7F4EE] border border-[#EAE3D7] px-3 py-2 flex items-center justify-between text-xs font-bold text-[#44403C]">
-                  <span>{t.netPendingDueLabel}</span>
-                  <span className="text-base font-extrabold text-[#1C1917] tabular-nums">
-                    {formatINR(computeDraftNet(draftItems))}
-                  </span>
-                </div>
               </div>
             )}
 
-            <div className="flex items-center gap-2 pt-0.5">
+            <div className="space-y-2 pt-1">
               <button
                 type="button"
                 disabled={
@@ -697,135 +833,218 @@ export const LogTab: React.FC<LogTabProps> = ({
                   (draftItems.length > 0 && draftItems.some((it) => !it.card_id))
                 }
                 onClick={handleConfirmClick}
-                className="flex-1 h-[52px] px-4 rounded-xl bg-[#0D7A52] hover:bg-[#096241] disabled:bg-stone-300 text-white font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                className="w-full h-[50px] px-4 rounded-[14px] bg-[#16A34A] hover:bg-[#15803D] disabled:bg-stone-300 text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98]"
               >
                 <CheckCircle2 className="w-4.5 h-4.5" />
                 <span>{t.confirmSaveBtn}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setEditingDraft((e) => !e)}
-                className="h-[52px] px-3 rounded-xl bg-[#F7F4EE] hover:bg-[#EFEAE0] border border-[#EAE3D7] text-[#44403C] font-bold text-xs flex items-center gap-1"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                <span>{t.edit}</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onRetrySpeak}
+                  className="flex-1 h-11 px-3 rounded-[14px] bg-[#F7F4EE] hover:bg-[#EFEAE0] border border-[#EAE3D7] text-[#1C1917] font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-[#0D9488]" />
+                  <span className="truncate">{t.retryVoiceBtn}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={onDismissPending}
-                className="h-[52px] px-3 rounded-xl bg-[#FDF0F2] hover:bg-[#FADBE0] border border-[#F6C3CE] text-[#B91C3C] font-bold text-xs flex items-center gap-1"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>{t.cancel}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingDraft((e) => !e)}
+                  className="h-11 px-3 rounded-[14px] bg-white hover:bg-[#F7F4EE] border border-[#EAE3D7] text-[#44403C] font-bold text-xs flex items-center gap-1 transition-colors"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>{t.edit}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onDismissPending}
+                  className="h-11 px-3 rounded-[14px] bg-[#FDF0F2] hover:bg-[#FADBE0] border border-[#F6C3CE] text-[#B91C3C] font-bold text-xs flex items-center gap-1 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>{t.cancel}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* 6. Compact Horizontal Work Cards (~86px tall with 1-tap +1 Day quick-log) */}
-      <section>
-        <div className="flex items-center justify-between mb-1.5">
-          <h2 className="text-[11px] font-extrabold uppercase tracking-wider text-[#57534E] flex items-center gap-1.5">
-            <Briefcase className="w-3.5 h-3.5 text-[#D94E28]" />
-            <span>{t.workCardsHeading}</span>
-          </h2>
-          {selectedFilterCardId !== null && (
+      {/* VIEW 1 — ASSISTANT IDLE VIEW (Calm Prototype Hierarchy) */}
+      {micState === "idle" && !showConfirmationGate && !isDisambiguating && viewMode === "assistant" && (
+        <section className="space-y-3 pt-1">
+          {quickPromptChips.length > 0 && onRunPromptText && (
+            <div className="space-y-2.5">
+              <div className="space-y-0.5">
+                <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#1D4ED8]">
+                  {t.handsFreeEyebrow}
+                </div>
+                <h2 className="text-[20px] font-bold text-[#0F172A] tracking-tight leading-snug">
+                  {t.trySayingHeading}
+                </h2>
+              </div>
+
+              <div className="space-y-2.5">
+                {quickPromptChips.map((promptText, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => onRunPromptText(promptText)}
+                    className="w-full min-h-[54px] px-3.5 py-2.5 rounded-[16px] bg-white hover:bg-[#F8FAFC] border border-[#E2E8F0] hover:border-[#1D4ED8]/45 flex items-center justify-between gap-3 text-left shadow-[0_2px_6px_rgba(15,23,42,0.03)] transition-all active:scale-[0.99]"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-9 h-9 rounded-[10px] bg-[#F1F5F9] text-[#1D4ED8] flex items-center justify-center shrink-0">
+                        {idx === 0 ? (
+                          <Mic className="w-4 h-4" />
+                        ) : idx === 1 ? (
+                          <FileText className="w-4 h-4" />
+                        ) : (
+                          <IndianRupee className="w-4 h-4" />
+                        )}
+                      </span>
+                      <span className="text-[13.5px] font-medium text-[#0F172A] leading-snug line-clamp-2">
+                        “{promptText}”
+                      </span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {latestEntry && (
             <button
               type="button"
-              onClick={() => setSelectedFilterCardId(null)}
-              className="px-2.5 py-0.5 rounded-full bg-[#FCECE6] text-[#B83312] text-[11px] font-bold flex items-center gap-1"
+              onClick={() => {
+                setSelectedFilterCardId(latestEntry.card_id);
+                setViewMode("worklog");
+              }}
+              className="w-full px-3.5 py-2.5 rounded-[12px] bg-[#F1F5F9] hover:bg-[#E2E8F0]/70 border border-[#E2E8F0]/70 flex items-center justify-between gap-2 text-xs transition-colors"
             >
-              <span>{t.allFilterLabel}</span>
-              <X className="w-3 h-3" />
+              <span className="text-[#475569] truncate text-left">
+                <span className="font-medium">{t.lastSavedLabel}: </span>
+                <span className="font-semibold text-[#0F172A]">
+                  {latestEntry.client_name} • {localizeLedgerNote(latestEntry.note, language)}
+                </span>
+              </span>
+              <span className="font-bold text-[#0F172A] tabular-nums whitespace-nowrap shrink-0">
+                {latestEntry.entry_type === "advance" || latestEntry.entry_type === "payment"
+                  ? "-"
+                  : "+"}
+                {formatINR(latestEntry.amount)}
+              </span>
             </button>
           )}
-        </div>
+        </section>
+      )}
 
-        <div className="flex overflow-x-auto gap-2.5 pb-1 snap-x no-scrollbar">
-          {workCards.map((card) => {
-            const active = selectedFilterCardId === card.id;
-            const tradeMeta = getTradeMeta(card.trade, language);
-            const pendingAmt = duesByCardId.get(card.id) ?? 0;
-            const payoutText = formatPayoutMeta(card.payout_cycle, card.leave_rule, language);
+      {/* VIEW 1B — WORK & LOG VIEW (Work Cards + Chronological Ledger Feed) */}
+      {micState === "idle" && !showConfirmationGate && !isDisambiguating && viewMode === "worklog" && (
+        <div className="space-y-3.5 animate-slideUp">
+          {/* Active Work Cards Strip */}
+          <section>
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] flex items-center gap-1.5">
+                <Briefcase className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                <span>{t.workCardsHeading}</span>
+              </h2>
+              {selectedFilterCardId !== null && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedFilterCardId(null)}
+                  className="px-2.5 py-0.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] text-[11px] font-bold flex items-center gap-1"
+                >
+                  <span>{t.allFilterLabel}</span>
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
 
-            return (
-              <div
-                key={card.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => setSelectedFilterCardId(active ? null : card.id)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setSelectedFilterCardId(active ? null : card.id);
-                  }
-                }}
-                className={`min-w-[214px] max-w-[228px] h-[86px] shrink-0 snap-start rounded-2xl px-3 py-2 border transition-all cursor-pointer flex flex-col justify-between shadow-[0_2px_8px_rgba(28,25,23,0.04)] ${
-                  active
-                    ? "bg-[#FFF9F5] border-[#D94E28] ring-2 ring-[#D94E28]/20"
-                    : "bg-white border-[#EAE3D7] hover:border-[#D94E28]/50"
-                }`}
-              >
-                {/* Row 1: Medallion + Client Name + Pending Pill */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${tradeMeta.iconBg} ${tradeMeta.iconText}`}
-                    >
-                      <TradeIcon iconKey={tradeMeta.iconKey} className="w-3.5 h-3.5" />
+            <div className="flex overflow-x-auto gap-2.5 pb-1 snap-x no-scrollbar">
+              {workCards.map((card) => {
+                const active = selectedFilterCardId === card.id;
+                const tradeMeta = getTradeMeta(card.trade, language);
+                const pendingAmt = duesByCardId.get(card.id) ?? 0;
+                const payoutText = formatPayoutMeta(card.payout_cycle, card.leave_rule, language);
+
+                return (
+                  <div
+                    key={card.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedFilterCardId(active ? null : card.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedFilterCardId(active ? null : card.id);
+                      }
+                    }}
+                    className={`min-w-[214px] max-w-[228px] h-[86px] shrink-0 snap-start rounded-[16px] px-3 py-2 border transition-all cursor-pointer flex flex-col justify-between shadow-[0_4px_14px_rgba(15,23,42,0.04)] ${
+                      active
+                        ? "bg-[#EFF6FF] border-[#1D4ED8] ring-2 ring-[#1D4ED8]/20"
+                        : "bg-white border-[#E2E8F0] hover:border-[#1D4ED8]/50"
+                    }`}
+                  >
+                    {/* Row 1: Medallion + Client Name + Pending Pill */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${tradeMeta.iconBg} ${tradeMeta.iconText}`}
+                        >
+                          <TradeIcon iconKey={tradeMeta.iconKey} className="w-3.5 h-3.5" />
+                        </div>
+                        <span className="font-bold text-[13px] text-[#0F172A] truncate">
+                          {card.client_name}
+                        </span>
+                      </div>
+                      {pendingAmt > 0 ? (
+                        <span className="px-2 py-0.5 rounded-full bg-[#FFFBEB] text-[#D97706] text-[10px] font-bold tabular-nums whitespace-nowrap shrink-0">
+                          {formatINR(pendingAmt)}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-[#F0FDF4] text-[#16A34A] text-[10px] font-bold shrink-0">
+                          {t.clearShort}
+                        </span>
+                      )}
                     </div>
-                    <span className="font-bold text-[13px] text-[#1C1917] truncate">
-                      {card.client_name}
-                    </span>
-                  </div>
-                  {pendingAmt > 0 ? (
-                    <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10px] font-extrabold tabular-nums shrink-0">
-                      {formatINR(pendingAmt)}
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 rounded-full bg-[#E9F7F1] text-[#0D7A52] text-[10px] font-bold shrink-0">
-                      {t.clearShort}
-                    </span>
-                  )}
-                </div>
 
-                {/* Row 2: Rate & Trade + +1 Day Quick-Log + WhatsApp Share */}
-                <div className="flex items-center justify-between gap-1">
-                  <div className="min-w-0 text-[10.5px] truncate">
-                    <span className="font-extrabold text-[#1C1917] tabular-nums">
-                      {formatINR(card.daily_rate)}/{t.perDayUnit}
-                    </span>
-                    <span className="text-[#78716C]"> • {payoutText.split(" • ")[0]}</span>
-                  </div>
+                    {/* Row 2: Rate & Trade + +1 Day Quick-Log + WhatsApp Share */}
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="min-w-0 text-[10.5px] truncate">
+                        <span className="font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
+                          {formatINR(card.daily_rate)}/{t.perDayUnit}
+                        </span>
+                        <span className="text-[#64748B]"> • {payoutText.split(" • ")[0]}</span>
+                      </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onQuickLogDay(card);
-                      }}
-                      className="px-2 py-0.5 rounded-full bg-[#E9F7F1] hover:bg-[#D1EFE3] border border-[#B7E4D1] text-[#0D7A52] text-[10px] font-extrabold transition-colors"
-                    >
-                      {t.quickDayBtn}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Share ${card.client_name} on WhatsApp`}
-                      onClick={(e) => handleShareCardSummary(e, card)}
-                      className="w-6 h-6 rounded-full bg-[#F7F4EE] hover:bg-[#E9F7F1] text-[#0D7A52] flex items-center justify-center shrink-0 transition-colors"
-                    >
-                      <Share2 className="w-3 h-3" />
-                    </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onQuickLogDay(card);
+                          }}
+                          className="px-2 py-0.5 rounded-full bg-[#F0FDF4] hover:bg-[#DCFCE7] border border-[#BBF7D0] text-[#16A34A] text-[10px] font-bold transition-colors"
+                        >
+                          {t.quickDayBtn}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Share ${card.client_name} on WhatsApp`}
+                          onClick={(e) => handleShareCardSummary(e, card)}
+                          className="w-6 h-6 rounded-full bg-[#F1F5F9] hover:bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shrink-0 transition-colors"
+                        >
+                          <Share2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+                );
+              })}
+            </div>
       </section>
 
       {/* 7. Unified Ledger Sheet (Khatabook/GPay-style grouped hairline list) */}
@@ -935,11 +1154,13 @@ export const LogTab: React.FC<LogTabProps> = ({
                         </div>
 
                         <div className="text-right shrink-0 leading-tight">
-                          <div className={`text-[15px] font-extrabold tabular-nums ${amountCls}`}>
+                          <div
+                            className={`text-[15px] font-extrabold tabular-nums whitespace-nowrap ${amountCls}`}
+                          >
                             {sign}
                             {formatINR(entry.amount)}
                           </div>
-                          <div className="text-[10px] font-semibold text-[#78716C] mt-0.5">
+                          <div className="text-[10px] font-semibold text-[#64748B] mt-0.5">
                             {microHint}
                           </div>
                         </div>
@@ -952,12 +1173,14 @@ export const LogTab: React.FC<LogTabProps> = ({
           ))}
 
           {filteredEntries.length === 0 && (
-            <div className="text-center py-6 text-xs text-[#78716C] bg-white rounded-2xl border border-dashed border-[#DFD5C5]">
+            <div className="text-center py-6 text-xs text-[#64748B] bg-white rounded-[16px] border border-dashed border-[#CBD5E1]">
               {t.noEntriesMsg}
             </div>
           )}
         </div>
       </section>
+        </div>
+      )}
     </div>
   );
 };

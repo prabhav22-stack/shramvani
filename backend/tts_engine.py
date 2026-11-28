@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import logging
 import re
 from collections import OrderedDict
 from typing import Dict, Tuple
 
 import edge_tts
 
+logger = logging.getLogger("shramvani.tts")
+
 VOICE_MAP: Dict[str, str] = {
     "hi": "hi-IN-SwaraNeural",
     "hinglish": "hi-IN-SwaraNeural",
-    "en": "en-IN-NeerjaExpressiveNeural",
+    "en": "en-IN-NeerjaNeural",
     "ta": "ta-IN-PallaviNeural",
     "te": "te-IN-ShrutiNeural",
     "mr": "mr-IN-AarohiNeural",
@@ -106,17 +109,14 @@ async def synthesize_speech(text: str, language: str = "hinglish", urgent: bool 
         return _TTS_CACHE[cache_key]
 
     voice = VOICE_MAP.get(language, "hi-IN-SwaraNeural")
-    rate = "-2%" if urgent else "-5%"
-    pitch = "+0Hz" if urgent else "+1Hz"
+    rate = "-2%" if urgent else "+0%"
+    pitch = "+0Hz"
 
     try:
         audio = await _run_edge_tts(cleaned, voice, rate, pitch)
-    except Exception:
-        # Fallback if Expressive neural voice isn't reachable
-        if voice == "en-IN-NeerjaExpressiveNeural":
-            audio = await _run_edge_tts(cleaned, "en-IN-NeerjaNeural", rate, pitch)
-        else:
-            raise
+    except Exception as exc:
+        logger.warning("edge-tts synthesis failed for voice=%s lang=%s: %s", voice, language, exc)
+        raise
 
     _TTS_CACHE[cache_key] = audio
     if len(_TTS_CACHE) > _MAX_CACHE_ITEMS:

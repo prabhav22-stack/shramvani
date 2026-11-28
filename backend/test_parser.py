@@ -204,3 +204,19 @@ def test_tts_preprocessor():
     assert "•" not in cleaned
     assert "1830 रुपये" in cleaned
     assert "यूपीआई" in cleaned
+
+
+def test_non_bank_screenshot_rejection_and_strict_amount():
+    from bank_analyzer import extract_amount
+
+    # Random browser / clock / date screenshot text MUST be rejected with amount=None
+    random_desktop = "Good evening 08:28 PM 27-11-2026 Chrome New Tab 2026 VyaparVoice"
+    res = analyze_bank_sms(random_desktop, "hi", [])
+    assert res["category"] == "not_bank"
+    assert res["amount"] is None
+    assert res["is_scam"] is False
+    assert res["matched_card_id"] is None
+
+    # Masked account suffixes, dates, and years must NOT be misparsed as amounts
+    assert extract_amount("HDFC A/c XX9102 dated 27-11-2026 SMS info") is None
+    assert extract_amount("SBI A/c X4821 debited by Rs. 177.00 on 27-11-2026") == 177.0

@@ -65,32 +65,26 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
   const activeT = TRANSLATIONS[currentLanguage || "hi"];
 
   return (
-    <div className="flex flex-col h-full bg-[#F7F4EE] relative overflow-hidden">
-      <div className="absolute inset-0 paper-grain opacity-[0.03] pointer-events-none" />
-
-      {/* Heritage Teal Bahi-Khata Cover */}
-      <div className="shrink-0 bg-gradient-to-br from-[#0E3A35] via-[#134741] to-[#17544D] text-[#FFFDF8] rounded-b-[24px] px-5 pt-4 pb-3.5 shadow-md border-b-2 border-[#E2B55A]/45 text-center relative overflow-hidden">
-        <div className="absolute top-2.5 left-2.5 w-4 h-4 border-t-2 border-l-2 border-[#E2B55A]/40 rounded-tl-md pointer-events-none" />
-        <div className="absolute top-2.5 right-2.5 w-4 h-4 border-t-2 border-r-2 border-[#E2B55A]/40 rounded-tr-md pointer-events-none" />
-
+    <div className="flex flex-col h-full bg-[#F8FAFC] relative overflow-hidden">
+      {/* Light Clean Header */}
+      <div className="shrink-0 bg-[#F8FAFC] border-b border-[#E2E8F0] px-5 pt-5 pb-3.5 text-center">
         <div className="flex justify-center mb-1.5">
           <ShramVaniMark size="md" />
         </div>
-
-        <h1 className="text-xl font-extrabold tracking-tight text-[#FFFDF8] leading-tight">
+        <h1 className="text-[19px] font-extrabold tracking-tight text-[#0F172A] leading-tight">
           ShramVani
         </h1>
-        <p className="text-sm font-bold text-[#FCD34D] mt-0.5 leading-snug">
-          अपनी भाषा चुनें <span className="text-white/40 mx-1">/</span> Choose your language
+        <p className="text-[13px] font-bold text-[#1D4ED8] mt-0.5 leading-snug">
+          अपनी भाषा चुनें <span className="text-[#CBD5E1] mx-1">/</span> Choose your language
         </p>
-        <p className="text-[11px] text-[#CBE3E0] mt-0.5 leading-snug">
-          बोलकर काम, दिहाड़ी और हिसाब लिखें • Digital Bahi-Khata
+        <p className="text-[11px] text-[#64748B] mt-0.5 leading-snug">
+          बोलकर काम, दिहाड़ी और हिसाब लिखें • {activeT.brandTagline}
         </p>
       </div>
 
       {/* 2-Column Language Tiles */}
-      <div className="flex-1 overflow-y-auto px-3.5 py-2.5 relative z-10">
-        <div className="grid grid-cols-2 gap-2">
+      <div className="flex-1 overflow-y-auto px-4 py-3">
+        <div className="grid grid-cols-2 gap-2.5">
           {LANGUAGES.map((lang) => {
             const isSelected = currentLanguage === lang.code;
             const isPreviewing = isSpeaking && previewingCode === lang.code;
@@ -107,22 +101,22 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
                     onSelectLanguage(lang.code, true);
                   }
                 }}
-                className={`min-h-[58px] rounded-2xl px-2.5 py-2 bg-white flex items-center justify-between text-left transition-all cursor-pointer border-2 active:scale-[0.98] shadow-[0_2px_8px_rgba(28,25,23,0.04)] ${
+                className={`min-h-[60px] rounded-[16px] px-3 py-2.5 flex items-center justify-between text-left transition-all cursor-pointer border active:scale-[0.98] shadow-[0_2px_8px_rgba(15,23,42,0.03)] ${
                   isSelected
-                    ? "border-[#0D7A52] bg-[#E9F7F1]/50 ring-2 ring-[#B7E4D1]"
-                    : "border-[#EAE3D7] hover:border-[#D94E28]/60"
+                    ? "border-[#1D4ED8] bg-[#EFF6FF] ring-2 ring-[#1D4ED8]/20"
+                    : "border-[#E2E8F0] bg-white hover:border-[#1D4ED8]/50"
                 }`}
               >
                 <div className="min-w-0 pr-1 flex-1">
                   <div className="flex items-center gap-1">
-                    <span className="text-base font-bold leading-snug text-[#1C1917] truncate">
+                    <span className="text-[15px] font-bold leading-snug text-[#0F172A] truncate">
                       {lang.nativeName}
                     </span>
                     {isSelected && (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#0D7A52] shrink-0" />
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />
                     )}
                   </div>
-                  <div className="text-[10.5px] font-medium text-[#78716C] truncate">
+                  <div className="text-[11px] font-medium text-[#64748B] truncate">
                     {lang.englishName}
                   </div>
                 </div>
@@ -133,8 +127,8 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
                   onClick={(e) => handlePreviewVoice(e, lang.code)}
                   className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-all ${
                     isPreviewing
-                      ? "bg-[#D94E28] text-white ring-4 ring-[#F5C2B4] animate-pulse"
-                      : "bg-[#F7F4EE] hover:bg-[#FCECE6] text-[#44403C] hover:text-[#D94E28] border border-[#EAE3D7]"
+                      ? "bg-[#0D9488] text-white ring-4 ring-[#0D9488]/25 animate-pulse"
+                      : "bg-[#F1F5F9] hover:bg-[#EFF6FF] text-[#475569] hover:text-[#1D4ED8]"
                   }`}
                 >
                   <Volume2 className="w-3.5 h-3.5" />
@@ -145,10 +139,10 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
         </div>
       </div>
 
-      {/* Pinned Terracotta Voice Selection Bar */}
-      <div className="shrink-0 bg-[#F7F4EE]/95 backdrop-blur-md border-t border-[#EAE3D7] px-4 py-3 relative z-10">
+      {/* Pinned Trust-Blue / Teal Voice Selection Bar */}
+      <div className="shrink-0 bg-[#F8FAFC] border-t border-[#E2E8F0] px-4 py-3">
         {(interimText || voiceHint) && (
-          <div className="mb-2 px-3 py-2 rounded-xl bg-[#0E3A35] text-[#FCD34D] text-xs font-semibold text-center animate-slideUp">
+          <div className="mb-2 px-3 py-2 rounded-xl bg-[#0F172A] text-white text-xs font-semibold text-center animate-slideUp">
             {interimText ? `"${interimText}"` : voiceHint}
           </div>
         )}
@@ -156,10 +150,10 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
         <button
           type="button"
           onClick={() => (isListening ? stopListening() : startListening())}
-          className={`w-full h-[52px] px-5 rounded-2xl font-bold text-sm flex items-center justify-center gap-3 transition-all shadow-lg active:scale-[0.99] ${
+          className={`w-full h-[50px] px-5 rounded-[14px] font-bold text-sm flex items-center justify-center gap-2.5 transition-all active:scale-[0.99] ${
             isListening
-              ? "bg-gradient-to-b from-[#DC2626] to-[#991B1B] text-white shadow-rose-900/25"
-              : "bg-gradient-to-b from-[#EC5B31] via-[#D94E28] to-[#B83312] text-white shadow-[0_6px_18px_rgba(217,78,40,0.32)]"
+              ? "bg-[#0D9488] text-white shadow-[0_10px_24px_rgba(13,148,136,0.34)]"
+              : "bg-[#1D4ED8] hover:bg-[#1E40AF] text-white shadow-[0_10px_24px_rgba(29,78,216,0.28)]"
           }`}
         >
           {isListening ? (
@@ -175,7 +169,7 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
             </>
           ) : (
             <>
-              <Mic className="w-5 h-5 shrink-0" />
+              <Mic className="w-4.5 h-4.5 shrink-0" />
               <span className="truncate">{activeT.speakLanguageBtn}</span>
             </>
           )}

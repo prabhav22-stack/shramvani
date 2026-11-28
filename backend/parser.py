@@ -973,6 +973,7 @@ def parse_voice_command(
             status="noise_retry",
             intent="unclear_noise",
             readback_text=tpl["noise"],
+            speech_text=READBACK_TEMPLATES["hi"]["noise"] if language == "hinglish" else tpl["noise"],
             normalized_transcript="",
             engine=engine,
         )
@@ -1009,6 +1010,11 @@ def parse_voice_command(
                 intent="settlement_request",
                 candidates=candidates,
                 readback_text=tpl["disambiguate"].format(name="client", options=opts),
+                speech_text=(
+                    READBACK_TEMPLATES["hi"]["disambiguate"].format(name="ग्राहक", options=opts)
+                    if language == "hinglish"
+                    else tpl["disambiguate"].format(name="client", options=opts)
+                ),
                 normalized_transcript=corrected,
                 engine=engine,
             )
@@ -1016,19 +1022,32 @@ def parse_voice_command(
         target_card = matched_cards[0] if matched_cards else (cards[0] if cards else None)
         if target_card and dues_by_card and target_card.id in dues_by_card:
             summary = dues_by_card[target_card.id]
+            rb_text = tpl["settlement"].format(
+                client=target_card.client_name,
+                net=_format_num(summary.net_pending),
+                days=_format_num(summary.total_days),
+                parts=_format_num(summary.total_parts),
+                adv=_format_num(summary.total_advances),
+            )
+            sp_text = (
+                READBACK_TEMPLATES["hi"]["settlement"].format(
+                    client=target_card.client_name,
+                    net=_format_num(summary.net_pending),
+                    days=_format_num(summary.total_days),
+                    parts=_format_num(summary.total_parts),
+                    adv=_format_num(summary.total_advances),
+                )
+                if language == "hinglish"
+                else rb_text
+            )
             return VoiceParseResponse(
                 status="settlement",
                 intent="settlement_request",
                 matched_card=target_card,
                 net_balance_preview=summary.net_pending,
                 settlement_summary=summary,
-                readback_text=tpl["settlement"].format(
-                    client=target_card.client_name,
-                    net=_format_num(summary.net_pending),
-                    days=_format_num(summary.total_days),
-                    parts=_format_num(summary.total_parts),
-                    adv=_format_num(summary.total_advances),
-                ),
+                readback_text=rb_text,
+                speech_text=sp_text,
                 normalized_transcript=corrected,
                 engine=engine,
             )
@@ -1071,6 +1090,20 @@ def parse_voice_command(
                 payout=payout_cycle,
             )
         )
+        speech_txt = (
+            (
+                READBACK_TEMPLATES["hi"]["repair_amount"].format(client=client_name)
+                if uncertain_field == "amount"
+                else READBACK_TEMPLATES["hi"]["work_card"].format(
+                    client=client_name,
+                    trade=trade,
+                    rate=_format_num(rate),
+                    payout=payout_cycle,
+                )
+            )
+            if language == "hinglish"
+            else readback
+        )
         return VoiceParseResponse(
             status="parsed",
             intent="create_work_card",
@@ -1079,6 +1112,7 @@ def parse_voice_command(
             confidence=confidence,
             uncertain_field=uncertain_field,  # type: ignore[arg-type]
             readback_text=readback,
+            speech_text=speech_txt,
             normalized_transcript=corrected,
             engine=engine,
         )
@@ -1100,6 +1134,14 @@ def parse_voice_command(
             )
         # Provisional items from first candidate
         opts = " ya ".join(c.client_name for c in matched_cards)
+        rb_dis = tpl["disambiguate"].format(name="client", options=opts)
+        sp_dis = (
+            READBACK_TEMPLATES["hi"]["disambiguate"].format(
+                name="ग्राहक", options=" या ".join(c.client_name for c in matched_cards)
+            )
+            if language == "hinglish"
+            else rb_dis
+        )
         return VoiceParseResponse(
             status="needs_disambiguation",
             intent="daily_log",
@@ -1108,7 +1150,8 @@ def parse_voice_command(
             net_balance_preview=candidates[0].net_balance_preview if candidates else 0.0,
             confidence=0.85,
             uncertain_field="client",
-            readback_text=tpl["disambiguate"].format(name="client", options=opts),
+            readback_text=rb_dis,
+            speech_text=sp_dis,
             normalized_transcript=corrected,
             engine=engine,
         )
@@ -1169,13 +1212,32 @@ def parse_voice_command(
 
     if uncertain_field == "amount":
         readback = tpl["repair_amount"].format(client=client_name)
+        speech_txt = (
+            READBACK_TEMPLATES["hi"]["repair_amount"].format(client=client_name)
+            if language == "hinglish"
+            else readback
+        )
     elif uncertain_field == "client":
         readback = tpl["repair_client"]
+        speech_txt = (
+            READBACK_TEMPLATES["hi"]["repair_client"]
+            if language == "hinglish"
+            else readback
+        )
     else:
         readback = tpl["daily_log"].format(
             client=client_name,
             summary=_summarize_items_for_speech(items, language),
             net=_format_num(net_preview),
+        )
+        speech_txt = (
+            READBACK_TEMPLATES["hi"]["daily_log"].format(
+                client=client_name,
+                summary=_summarize_items_for_speech(items, "hi"),
+                net=_format_num(net_preview),
+            )
+            if language == "hinglish"
+            else readback
         )
 
     return VoiceParseResponse(
@@ -1187,6 +1249,7 @@ def parse_voice_command(
         confidence=confidence,
         uncertain_field=uncertain_field,  # type: ignore[arg-type]
         readback_text=readback,
+        speech_text=speech_txt,
         normalized_transcript=corrected,
         corrections=corrections,
         engine=engine,
