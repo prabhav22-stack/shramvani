@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Dict, List
 
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -20,6 +20,7 @@ from database import db_session, init_db, reset_db
 from models import (
     BankAlertOut,
     BankAnalyzeRequest,
+    BankImageAnalyzeRequest,
     ClientDueSummary,
     DuesResponse,
     HealthResponse,
@@ -35,7 +36,6 @@ from models import (
     WorkCardOut,
     WorkerProfileModel,
 )
-from ocr_engine import extract_text_from_image_bytes
 from parser import parse_voice_command
 from tts_engine import prewarm_tts_cache, synthesize_speech
 
@@ -147,9 +147,9 @@ def health_check() -> HealthResponse:
         api_key_set=api_key_set,
         details={
             "voice_mode": "gemini_enhanced" if api_key_set else "deterministic_local",
-            "ocr": "rapidocr",
+            "ocr": "client_tesseract",
             "tts": "edge-tts",
-            "parser": "local-indic-rapidfuzz",
+            "parser": "local-indic-rapidfuzz-dateparser",
         },
     )
 
@@ -274,11 +274,12 @@ def voice_parse(payload: VoiceParseRequest) -> VoiceParseResponse:
 @app.post("/api/voice/transcribe")
 async def transcribe_voice_audio(request: Request) -> Dict[str, object]:
     """
-    Optional cloud audio transcription upgrade when GEMINI_API_KEY is configured.
+    Optional cloud audio transcription upgrade when GROQ_API_KEY (or GEMINI_API_KEY) is set.
     Returns {available: false} gracefully in zero-API-key mode.
     """
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not gemini_key:
+    if not groq_key and not gemini_key:
         return {"available": False, "transcript": ""}
 
     try:
@@ -288,38 +289,64 @@ async def transcribe_voice_audio(request: Request) -> Dict[str, object]:
             return {"available": True, "transcript": ""}
         audio_bytes = await upload.read()
         mime_type = getattr(upload, "content_type", None) or "audio/webm"
-        b64 = base64.b64encode(audio_bytes).decode("ascii")
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-2.0-flash:generateContent?key={gemini_key}"
-        )
-        body = {
-            "contents": [
-                {
-                    "parts": [
-                        {
-                            "text": (
-                                "Transcribe this Indian worker voice memo accurately "
-                                "(Hindi/Hinglish/regional + numbers). Output only the spoken transcript."
-                            )
-                        },
-                        {"inline_data": {"mime_type": mime_type, "data": b64}},
-                    ]
-                }
-            ]
-        }
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(url, json=body)
-            if resp.is_success:
-                data = resp.json()
-                text = (
-                    data.get("candidates", [{}])[0]
-                    .get("content", {})
-                    .get("parts", [{}])[0]
-                    .get("text", "")
-                    .strip()
+        filename = getattr(upload, "filename", None) or "voice.webm"
+
+        if groq_key:
+            cards = _fetch_work_cards()
+            client_names = ", ".join(c.client_name for c in cards[:15])
+            prompt_hint = (
+                f"Indian worker voice ledger (Hinglish/Hindi/regional). Active clients: {client_names}. "
+                "Common words: kharchi, advance, samaan, hisaab, dihadi, dedh, dhai, saade, paune."
+            )
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {groq_key}"},
+                    files={"file": (filename, audio_bytes, mime_type)},
+                    data={
+                        "model": "whisper-large-v3-turbo",
+                        "prompt": prompt_hint,
+                        "response_format": "json",
+                    },
                 )
-                return {"available": True, "transcript": text}
+                if resp.is_success:
+                    text = str(resp.json().get("text") or "").strip()
+                    if text:
+                        return {"available": True, "transcript": text}
+
+        if gemini_key:
+            b64 = base64.b64encode(audio_bytes).decode("ascii")
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"gemini-2.0-flash:generateContent?key={gemini_key}"
+            )
+            body = {
+                "contents": [
+                    {
+                        "parts": [
+                            {
+                                "text": (
+                                    "Transcribe this Indian worker voice memo accurately "
+                                    "(Hindi/Hinglish/regional + numbers). Output only the spoken transcript."
+                                )
+                            },
+                            {"inline_data": {"mime_type": mime_type, "data": b64}},
+                        ]
+                    }
+                ]
+            }
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(url, json=body)
+                if resp.is_success:
+                    data = resp.json()
+                    text = (
+                        data.get("candidates", [{}])[0]
+                        .get("content", {})
+                        .get("parts", [{}])[0]
+                        .get("text", "")
+                        .strip()
+                    )
+                    return {"available": True, "transcript": text}
     except Exception as exc:
         logger.warning("Optional cloud audio transcribe failed: %s", exc)
     return {"available": True, "transcript": ""}
@@ -494,38 +521,16 @@ def analyze_bank(payload: BankAnalyzeRequest) -> BankAlertOut:
 
 
 @app.post("/api/bank/analyze-image", response_model=BankAlertOut)
-async def analyze_bank_image(
-    file: UploadFile = File(...),
-    language: str = Form("hinglish"),
-    question: str = Form(""),
-    voice_gender: str = Form("female"),
-) -> BankAlertOut:
+def analyze_bank_image(payload: BankImageAnalyzeRequest) -> BankAlertOut:
     """
-    Analyze an uploaded bank/UPI screenshot image using server-side RapidOCR (PP-OCRv4 ONNX).
-    Zero API keys required. Does NOT save unreadable or random non-bank images to SQLite.
+    Analyze text extracted client-side from an uploaded bank/UPI screenshot (via pre-warmed tesseract.js).
+    Zero ML binaries on server. Does NOT save unreadable or random non-bank images to SQLite.
     """
-    content_type = (file.content_type or "").lower()
-    filename_low = (file.filename or "").lower()
-    if content_type and not content_type.startswith("image/") and not filename_low.endswith(
-        (".png", ".jpg", ".jpeg", ".webp")
-    ):
-        raise HTTPException(status_code=400, detail="Only image screenshots are supported")
-
-    image_bytes = await file.read()
-    if len(image_bytes) > 8 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Screenshot too large (max 8MB)")
-
-    try:
-        ocr_result = extract_text_from_image_bytes(image_bytes)
-    except Exception as exc:
-        logger.warning("RapidOCR failed on uploaded image: %s", exc)
-        ocr_result = {"text": "", "avg_confidence": 0.0, "line_count": 0}
-
-    extracted = str(ocr_result.get("text") or "").strip()
+    extracted = (payload.extracted_text or "").strip()
     if not extracted or len(extracted) < 10:
         unreadable_msg = (
             "फोटो साफ नहीं दिख रही है जी। कृपया बैंक मैसेज का साफ और पूरा स्क्रीनशॉट दोबारा अपलोड करें।"
-            if language in ("hi", "hinglish")
+            if payload.language in ("hi", "hinglish")
             else "Could not read the image clearly. Please upload a sharper, complete screenshot of the bank message."
         )
         return BankAlertOut(
@@ -545,9 +550,9 @@ async def analyze_bank_image(
     dues = _compute_dues()
     analysis = analyze_bank_sms(
         sms_text=extracted,
-        language=language,
+        language=payload.language,
         dues=dues.clients,
-        question=question.strip() or None,
+        question=(payload.question or "").strip() or None,
     )
     return _persist_or_return_bank_alert(extracted, analysis)
 

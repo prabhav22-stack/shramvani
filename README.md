@@ -24,9 +24,9 @@ Then open **http://localhost:8000** in your browser (best viewed in mobile width
    - Supports **10 languages**: Hinglish, हिन्दी (Hindi), தமிழ் (Tamil), తెలుగు (Telugu), मराठी (Marathi), ಕನ್ನಡ (Kannada), বাংলা (Bengali), ગુજરાતી (Gujarati), മലയാളം (Malayalam), and Indian English.
    - Supports hands-free **"Speak your language"** voice selection and immediate spoken welcome greeting via Web Speech API.
 
-2. **Pan-Indian Voice Engine (`backend/parser.py`, `indic-transliteration` + `rapidfuzz`)**
+2. **Pan-Indian Voice Engine (`backend/parser.py`, `indic-transliteration` + `rapidfuzz` + `dateparser`)**
    - **All-10-Languages Script Matching:** Automatically transliterates Devanagari, Tamil, Telugu, Kannada, Bengali, Gujarati, and Malayalam client names and spoken digits into Latin tokens with `rapidfuzz` phonetic fuzzy matching.
-   - **Indian Spoken Numbers & Fractions:** Normalizes `aadha` (0.5), `dedh` (1.5), `dhai` (2.5), `saade cheh sau` (650), `saade saat sau` (750), `paune do hazaar` (1750), `do sau assi` (280), etc.
+   - **Indian Spoken Numbers, Dates & Fractions:** Normalizes `aadha` (0.5), `dedh` (1.5), `dhai` (2.5), `saade cheh sau` (650), `saade saat sau` (750), `paune do hazaar` (1750), `do sau assi` (280), plus spoken relative dates (`कल`/`kal`, `परसों`/`parso`, `yesterday`).
    - **Mid-Sentence Self-Correction:** `"500... nahi 600 kharchi liya"` resolves cleanly to `600`.
    - **Multi-Intent Splitting:** Splits one utterance into Earnings (`+₹`), Advances (`-₹`), and Out-of-Pocket Parts (`+₹`).
    - **Duplicate Client Disambiguation:** `"Sharma ji"` surfaces `Sharma Electronics` vs `Sharma ji (Flat 302)` for 1-tap resolution.
@@ -38,8 +38,8 @@ Then open **http://localhost:8000** in your browser (best viewed in mobile width
    - 1-tap **Send on WhatsApp** (`wa.me`) with embedded `upi://pay` link and crisp **scannable UPI QR code** (`qrcode`).
    - **1-Tap Verified PDF Passbook (`ShramVani_Verified_Income_Passbook.pdf`)** generated offline via `jsPDF` with SHA-256 verification ID, optional e-Shram UAN, earnings KPIs, recent confirmed ledger entries, and scannable UPI QR thumbnail.
 
-4. **Bank Screenshot Reader (`RapidOCR` + `Pillow`), SMS Translator & Scam Shield (`BankTab.tsx`, `ocr_engine.py`, `bank_analyzer.py`)**
-   - **Server-Side Screenshot Reading (`POST /api/bank/analyze-image`):** Uses `RapidAI/RapidOCR` (`rapidocr-onnxruntime`) + `Pillow` preprocessing to extract text cleanly from dark-mode/light-mode bank & UPI screenshots — strictly rejecting non-bank screenshots without hallucinating amounts.
+4. **Bank Screenshot Reader (`tesseract.js` Dark-Mode Canvas), SMS Translator & Scam Shield (`BankTab.tsx`, `ocr.ts`, `bank_analyzer.py`)**
+   - **Vercel-Safe Pre-Warmed Screenshot Reading:** Pre-warms `tesseract.js` on Bank tab open, automatically detects & inverts dark-mode GPay/PhonePe/SMS screenshots on canvas (`luminance < 115`), checks confidence & length, and validates extracted text through strict server-side `is_bank_or_upi_message()` rules without hallucinating amounts.
    - **5-Family Scam Shield + 1930 Cyber Helpline:** Detects UPI Collect/PIN traps, Wrongly-Credited Refund traps, KYC/SIM/Electricity disconnection urgency links, Remote Screen-Sharing app scams (AnyDesk/TeamViewer/QuickSupport/RustDesk), and Fake PM-Kisan/e-Shram/Lottery registration fee traps — surfacing a full-width **RED SCAM SHIELD ALERT**, spoken warning, and direct **Call 1930 Cyber Helpline** button (`tel:1930`).
    - Auto-matches incoming UPI credits against open client pending dues for 1-tap **Mark as Paid**.
 
