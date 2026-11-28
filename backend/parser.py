@@ -16,7 +16,280 @@ from models import (
 )
 
 # Digit normalization for Devanagari & regional numerals
-INDIC_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+INDIC_DIGITS = str.maketrans(
+    "०१२३४५६७८९௦௧௨௩௪௫௬௭௮௯౦౧౨౩౪౫౬౭౮౯೦೧೨೩೪೫೬೭೮೯০১২৩৪৫৬৭৮৯૦૧૨૩૪૫૬૭૮૯൦൧൨൩൪൫൬൭൮൯",
+    "0123456789" * 7,
+)
+
+# Longest-first Devanagari & regional phrase normalization for Chrome live-mic STT
+INDIC_PHRASE_MAP: List[Tuple[str, str]] = [
+    ("शर्मा इलेक्ट्रॉनिक्स", "Sharma Electronics"),
+    ("फ्लैट 302", "Flat 302"),
+    ("रमेश जी", "Ramesh ji"),
+    ("शर्मा जी", "Sharma ji"),
+    ("वर्मा जी", "Verma ji"),
+    ("गुप्ता जी", "Gupta ji"),
+    ("सुनील जी", "Sunil ji"),
+    ("के यहाँ", "ke yahan"),
+    ("के यहां", "ke yahan"),
+    ("के घर", "ke ghar"),
+    ("के पास", "ke paas"),
+    ("का काम", "ka kaam"),
+    ("की साइट", "ki site"),
+    ("पूरा दिन", "full day"),
+    ("पुरा दिन", "full day"),
+    ("आधा दिन", "half day"),
+    ("फुल डे", "full day"),
+    ("हाफ डे", "half day"),
+    ("गलती से", "galti se"),
+    ("अरे नहीं", "nahi"),
+    ("पेमेंट मिला", "payment mila"),
+    ("मिल गया", "mil gaya"),
+    ("दे दिया", "de diya"),
+    ("ले लिया", "le liya"),
+    ("शनिवार पेमेंट", "saturday payment"),
+    ("रविवार छुट्टी", "sunday chhutti"),
+    ("छुट्टी नहीं", "chhutti nahi"),
+]
+
+INDIC_WORD_MAP: Dict[str, str] = {
+    # Client / honorifics
+    "रमेश": "Ramesh",
+    "शर्मा": "Sharma",
+    "वर्मा": "Verma",
+    "गुप्ता": "Gupta",
+    "सुनील": "Sunil",
+    "राजू": "Raju",
+    "अमित": "Amit",
+    "इलेक्ट्रॉनिक्स": "Electronics",
+    "फ्लैट": "Flat",
+    "जी": "ji",
+    # Fractions & multipliers
+    "सवा": "sawa",
+    "साढ़े": "saade",
+    "साढे": "saade",
+    "पौने": "paune",
+    "डेढ़": "dedh",
+    "डेढ": "dedh",
+    "ढाई": "dhai",
+    "आधा": "aadha",
+    "हज़ार": "hazaar",
+    "हजार": "hazaar",
+    "सौ": "sau",
+    # Spoken numbers 0-90
+    "शून्य": "shunya",
+    "एक": "ek",
+    "दो": "do",
+    "तीन": "teen",
+    "चार": "chaar",
+    "पाँच": "paanch",
+    "पांच": "paanch",
+    "छह": "cheh",
+    "छे": "cheh",
+    "सात": "saat",
+    "आठ": "aath",
+    "नौ": "nau",
+    "दस": "das",
+    "ग्यारह": "gyarah",
+    "बारह": "barah",
+    "तेरह": "terah",
+    "चौदह": "chaudah",
+    "पंद्रह": "pandrah",
+    "सोलह": "solah",
+    "सत्रह": "satrah",
+    "अठारह": "atharah",
+    "उन्नीस": "unnis",
+    "बीस": "bees",
+    "पच्चीस": "pachees",
+    "तीस": "tees",
+    "चालीस": "chalis",
+    "पचास": "pachas",
+    "साठ": "saath",
+    "सत्तर": "sattar",
+    "अस्सी": "assi",
+    "नब्बे": "nabbe",
+    # Corrections
+    "नहीं": "nahi",
+    "नही": "nahin",
+    "सॉरी": "sorry",
+    "मतलब": "matlab",
+    "गलत": "galat",
+    # Intents, trades & parts
+    "प्लंबिंग": "plumbing",
+    "प्लंबर": "plumber",
+    "नल": "nal",
+    "पाइप": "pipe",
+    "पेंटिंग": "painting",
+    "पेंट": "paint",
+    "पेंटर": "painter",
+    "पुट्टी": "putty",
+    "प्राइमर": "primer",
+    "रंग": "rang",
+    "ब्रश": "brush",
+    "बिजली": "bijli",
+    "इलेक्ट्रिकल": "electrical",
+    "इलेक्ट्रीशियन": "electrician",
+    "वायरिंग": "wiring",
+    "तार": "wire",
+    "स्विच": "switch",
+    "बढ़ई": "carpentry",
+    "लकड़ी": "lakdi",
+    "राजमिस्त्री": "masonry",
+    "मिस्त्री": "mistri",
+    "सीमेंट": "cement",
+    "ड्राइविंग": "driving",
+    "ड्राइवर": "driver",
+    "कमाई": "kamaai",
+    "खर्ची": "kharchi",
+    "खर्चा": "kharchi",
+    "खर्च": "kharch",
+    "एडवांस": "advance",
+    "अग्रिम": "advance",
+    "उधार": "udhaar",
+    "लिया": "liya",
+    "सामान": "samaan",
+    "समान": "samaan",
+    "खरीदा": "kharida",
+    "खरीद": "kharida",
+    "पेट्रोल": "petrol",
+    "पार्किंग": "parking",
+    "रोलर": "roller",
+    "रेगमाल": "sandpaper",
+    "हिसाब": "hisaab",
+    "बिल": "bill",
+    "रिमाइंडर": "reminder",
+    "भेजो": "bhejo",
+    "बनाओ": "banao",
+    "बाकी": "baaki",
+    "बकाया": "baaki",
+    "कितना": "kitna",
+    "हुआ": "hua",
+    "छुट्टी": "chhutti",
+    "रविवार": "sunday",
+    "शनिवार": "saturday",
+    "पेमेंट": "payment",
+    "मासिक": "monthly",
+    "महीने": "monthly",
+    "हफ्ते": "weekly",
+    "साप्ताहिक": "weekly",
+    "रोज़": "roz",
+    "रोज": "roz",
+    "दिहाड़ी": "dihadi",
+    "काम": "kaam",
+    "दिन": "din",
+    "घंटे": "ghante",
+    "घंटा": "ghanta",
+    "ओवरटाइम": "overtime",
+    "और": "aur",
+    "तथा": "aur",
+    "फिर": "aur",
+    "रुपये": "rupaye",
+    "रुपए": "rupaye",
+    "रुपया": "rupaye",
+    "आज": "aaj",
+    "का": "ka",
+    "के": "ke",
+    "की": "ki",
+    "से": "se",
+    "को": "ko",
+    # High-frequency regional terms (Tamil, Telugu, Marathi, Kannada, Bengali, Gujarati, Malayalam)
+    "முன்பணம்": "advance",
+    "வேலை": "velai",
+    "நாள்": "naal",
+    "கணக்கு": "kanakku",
+    "இல்லை": "illai",
+    "రోజు": "roju",
+    "పని": "pani",
+    "లెక్క": "lekka",
+    "కాదు": "kadu",
+    "उचल": "uchal",
+    "हिशोब": "hisaab",
+    "दिवस": "divas",
+    "ಕೆಲಸ": "kelsa",
+    "ದಿನ": "din",
+    "অ্যাডভান্স": "advance",
+    "কাজ": "kaj",
+    "ઉપાડ": "upad",
+    "કામ": "kaam",
+    "ദിവസം": "din",
+    "ജോലി": "joli",
+}
+
+_DEVA_CONSONANTS: Dict[str, str] = {
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "च": "ch", "छ": "chh",
+    "ज": "j", "झ": "jh", "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+    "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+    "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh", "ष": "sh", "स": "s", "ह": "h",
+    "ड़": "d", "ढ़": "dh", "क़": "q", "ख़": "kh", "ग़": "g", "ज़": "z", "फ़": "f",
+}
+_DEVA_VOWELS: Dict[str, str] = {
+    "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+    "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
+}
+_DEVA_MATRAS: Dict[str, str] = {
+    "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+    "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "्": "", "ं": "n", "ँ": "n",
+}
+
+
+def _transliterate_devanagari_word(word: str) -> str:
+    """Best-effort phonetic transliteration for unseen Devanagari proper names (e.g. महेश -> Mahesh)."""
+    out: List[str] = []
+    n = len(word)
+    for idx, ch in enumerate(word):
+        if ch in _DEVA_CONSONANTS:
+            base = _DEVA_CONSONANTS[ch]
+            nxt = word[idx + 1] if idx + 1 < n else ""
+            if nxt in _DEVA_MATRAS:
+                out.append(base)
+            elif nxt == "्" or idx == n - 1:
+                out.append(base)
+            else:
+                out.append(base + "a")
+        elif ch in _DEVA_VOWELS:
+            out.append(_DEVA_VOWELS[ch])
+        elif ch in _DEVA_MATRAS:
+            out.append(_DEVA_MATRAS[ch])
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def normalize_indic_script_to_tokens(text: str) -> str:
+    """Normalize Devanagari / regional Chrome STT transcripts into clean parser tokens before number/client/intent parsing."""
+    if not text:
+        return ""
+    out = text.translate(INDIC_DIGITS)
+    # Apply longest-first multi-word phrase replacements cleanly
+    for src, dst in INDIC_PHRASE_MAP:
+        out = out.replace(src, f" {dst} ")
+
+    # Map known regional words and transliterate any remaining unseen Devanagari names
+    tokens = re.findall(r"[^\s,.;:!?…]+|[,.;:!?…]+", out)
+    mapped: List[str] = []
+    for tok in tokens:
+        if tok in INDIC_WORD_MAP:
+            mapped.append(INDIC_WORD_MAP[tok])
+        elif re.search(r"[\u0900-\u097F]", tok):
+            # Strip trailing Devanagari danda / punctuation if attached
+            clean_tok = tok.strip("।")
+            if clean_tok in INDIC_WORD_MAP:
+                mapped.append(INDIC_WORD_MAP[clean_tok])
+            elif clean_tok:
+                mapped.append(_transliterate_devanagari_word(clean_tok).capitalize())
+        else:
+            mapped.append(tok)
+
+    rebuilt = ""
+    for tok in mapped:
+        if re.match(r"^[,.;:!?…]+$", tok):
+            rebuilt += tok
+        elif rebuilt == "":
+            rebuilt = tok
+        else:
+            rebuilt += " " + tok
+    return re.sub(r"\s+", " ", rebuilt).strip()
 
 UNIT_WORDS: Dict[str, float] = {
     "zero": 0,
@@ -277,7 +550,7 @@ def normalize_indian_numbers(text: str) -> str:
     Convert Indian spoken number words, fractions (aadha, dedh, dhai, saade, paune, sawa),
     and multipliers (sau, hazaar) into exact numeric tokens.
     """
-    cleaned = text.translate(INDIC_DIGITS)
+    cleaned = normalize_indic_script_to_tokens(text)
     # Remove commas inside numbers like 4,500 -> 4500
     cleaned = re.sub(r"(?<=\d),(?=\d)", "", cleaned)
     # Normalize Rs./₹ prefix spacing
@@ -974,6 +1247,7 @@ def parse_voice_command(
             intent="unclear_noise",
             readback_text=tpl["noise"],
             speech_text=READBACK_TEMPLATES["hi"]["noise"] if language == "hinglish" else tpl["noise"],
+            raw_transcript=transcript.strip(),
             normalized_transcript="",
             engine=engine,
         )
@@ -1113,6 +1387,7 @@ def parse_voice_command(
             uncertain_field=uncertain_field,  # type: ignore[arg-type]
             readback_text=readback,
             speech_text=speech_txt,
+            raw_transcript=transcript.strip(),
             normalized_transcript=corrected,
             engine=engine,
         )
@@ -1152,6 +1427,7 @@ def parse_voice_command(
             uncertain_field="client",
             readback_text=rb_dis,
             speech_text=sp_dis,
+            raw_transcript=transcript.strip(),
             normalized_transcript=corrected,
             engine=engine,
         )
@@ -1250,6 +1526,7 @@ def parse_voice_command(
         uncertain_field=uncertain_field,  # type: ignore[arg-type]
         readback_text=readback,
         speech_text=speech_txt,
+        raw_transcript=transcript.strip(),
         normalized_transcript=corrected,
         corrections=corrections,
         engine=engine,

@@ -220,3 +220,56 @@ def test_non_bank_screenshot_rejection_and_strict_amount():
     # Masked account suffixes, dates, and years must NOT be misparsed as amounts
     assert extract_amount("HDFC A/c XX9102 dated 27-11-2026 SMS info") is None
     assert extract_amount("SBI A/c X4821 debited by Rs. 177.00 on 27-11-2026") == 177.0
+
+    # GPay / PhonePe / Paytm UI + ₹ OCR misreads ('R' or 'F')
+    gpay_credit = analyze_bank_sms("Payment successful Received from Ramesh Kumar Banking name Ramesh F630.00", "hi", [])
+    assert gpay_credit["category"] == "credit"
+    assert gpay_credit["amount"] == 630.0
+
+    phonepe_scam = analyze_bank_sms("Request from KYC Verify Enter UPI PIN R4500", "hi", [])
+    assert phonepe_scam["is_scam"] is True
+    assert phonepe_scam["amount"] == 4500.0
+
+
+def test_devanagari_hindi_live_mic_parsing(sample_cards):
+    # Pure Devanagari Chrome Web Speech transcript: multi-intent + self-correction
+    transcript = "आज रमेश जी के यहाँ डेढ़ दिन काम, 500 नहीं 600 खर्ची लिया और 280 का ब्रश खरीदा"
+    res = parse_voice_command(transcript, "hi", sample_cards)
+    assert res.status == "parsed"
+    assert res.matched_card is not None
+    assert res.matched_card.client_name == "Ramesh ji"
+    assert res.raw_transcript == transcript
+    assert len(res.items) == 3
+    earning = next(i for i in res.items if i.entry_type == "earning")
+    advance = next(i for i in res.items if i.entry_type == "advance")
+    parts = next(i for i in res.items if i.entry_type == "parts")
+    assert earning.days == 1.5
+    assert earning.amount == 975.0
+    assert advance.amount == 600.0
+    assert parts.amount == 280.0
+    assert res.net_balance_preview == 655.0
+    assert len(res.corrections) == 1
+    assert res.corrections[0].original == 500.0
+    assert res.corrections[0].corrected == 600.0
+
+    # Devanagari Work Card creation with spoken fraction
+    wc_res = parse_voice_command(
+        "वर्मा जी के घर प्लंबिंग का काम, साढ़े सात सौ रोज़, रविवार छुट्टी, शनिवार पेमेंट",
+        "hi",
+        sample_cards,
+    )
+    assert wc_res.status == "parsed"
+    assert wc_res.intent == "create_work_card"
+    assert wc_res.work_card_draft is not None
+    assert "Verma" in wc_res.work_card_draft.client_name
+    assert wc_res.work_card_draft.trade == "Plumbing"
+    assert wc_res.work_card_draft.daily_rate == 750.0
+
+    # Devanagari Duplicate Client Disambiguation
+    dis_res = parse_voice_command(
+        "शर्मा जी के यहाँ आज पूरा दिन और तीन सौ एडवांस लिया",
+        "hi",
+        sample_cards,
+    )
+    assert dis_res.status == "needs_disambiguation"
+    assert len(dis_res.candidates) == 2

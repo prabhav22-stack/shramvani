@@ -1,9 +1,32 @@
-import { recognize } from "tesseract.js";
+import { createWorker, Worker } from "tesseract.js";
 
 export interface ExtractedScreenshotResult {
   text: string;
   confidence: number;
   darkModeInverted: boolean;
+}
+
+let sharedWorkerPromise: Promise<Worker> | null = null;
+let activeProgressCb: ((pct: number) => void) | null = null;
+
+/**
+ * Lazily create and pre-warm a reusable tesseract.js worker in the background
+ * so screenshot uploads finish fast without cold-start freezes.
+ */
+export function prewarmOcrWorker(): Promise<Worker> {
+  if (!sharedWorkerPromise) {
+    sharedWorkerPromise = createWorker("eng", 1, {
+      logger: (m) => {
+        if (m.status === "recognizing text" && typeof m.progress === "number" && activeProgressCb) {
+          activeProgressCb(Math.min(99, Math.round(26 + m.progress * 73)));
+        }
+      },
+    }).catch((err) => {
+      sharedWorkerPromise = null;
+      throw err;
+    });
+  }
+  return sharedWorkerPromise;
 }
 
 /**
@@ -97,16 +120,15 @@ export async function extractTextFromScreenshot(
   const { dataUrl, darkModeInverted } = await preprocessScreenshotForOcr(file);
   onProgress?.(24);
 
-  const result = await recognize(dataUrl, "eng", {
-    logger: (m) => {
-      if (m.status === "recognizing text" && typeof m.progress === "number") {
-        onProgress?.(Math.min(99, Math.round(26 + m.progress * 73)));
-      }
-    },
-  });
-
-  onProgress?.(100);
-  const text = (result.data?.text || "").replace(/\s+/g, " ").trim();
-  const confidence = typeof result.data?.confidence === "number" ? result.data.confidence : 0;
-  return { text, confidence, darkModeInverted };
+  activeProgressCb = onProgress || null;
+  try {
+    const worker = await prewarmOcrWorker();
+    const result = await worker.recognize(dataUrl);
+    onProgress?.(100);
+    const text = (result.data?.text || "").replace(/\s+/g, " ").trim();
+    const confidence = typeof result.data?.confidence === "number" ? result.data.confidence : 0;
+    return { text, confidence, darkModeInverted };
+  } finally {
+    activeProgressCb = null;
+  }
 }

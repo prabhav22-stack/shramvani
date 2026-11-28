@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getLanguageMeta } from "../i18n/translations";
 import { LanguageCode } from "../types";
 import { playMicStart, playMicStop } from "../utils/earcons";
-import { initVoicesCache, SpeakSessionHandle, speakSmart } from "../utils/speech";
+import {
+  initVoicesCache,
+  SpeakSessionHandle,
+  speakSmart,
+  unlockSpeechAudio,
+} from "../utils/speech";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -145,6 +150,10 @@ export function useVoice({
     setIsListening(false);
   }, [clearTimers]);
 
+  const unlockAudio = useCallback(() => {
+    unlockSpeechAudio(audioElRef.current);
+  }, []);
+
   const speak = useCallback(
     (
       text: string,
@@ -152,6 +161,7 @@ export function useVoice({
       opts?: { urgent?: boolean }
     ) => {
       if (!text.trim()) return;
+      unlockSpeechAudio(audioElRef.current);
       setLastSpokenText(text);
       stopSpeaking();
       if (muted) {
@@ -186,9 +196,10 @@ export function useVoice({
   }, [isSpeaking, lastSpokenText, speak, stopSpeaking]);
 
   const startListening = useCallback(() => {
+    unlockSpeechAudio(audioElRef.current);
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
-      onSpeechError?.("Mic speech unavailable in this browser. Tap Type to enter text.");
+      onSpeechError?.("__MIC_UNSUPPORTED__");
       return;
     }
 
@@ -302,6 +313,7 @@ export function useVoice({
     startListening,
     stopListening,
     abortListening,
+    unlockAudio,
     speak,
     stopSpeaking,
     replayLast,

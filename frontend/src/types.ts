@@ -122,6 +122,7 @@ export interface VoiceParseResponse {
   uncertain_field: "amount" | "client" | null;
   readback_text: string;
   speech_text?: string | null;
+  raw_transcript?: string;
   normalized_transcript: string;
   settlement_summary: ClientDueSummary | null;
   corrections?: SelfCorrectionItem[];

@@ -8,6 +8,7 @@ from models import ClientDueSummary
 SCAM_PATTERNS = (
     r"collect\s+request",
     r"upi\s+collect",
+    r"request\s+from",
     r"enter\s+(?:your\s+)?upi\s+pin",
     r"enter\s+pin\s+to\s+receive",
     r"pin\s+to\s+receive",
@@ -22,7 +23,8 @@ SCAM_PATTERNS = (
 
 CREDIT_PATTERNS = (
     r"credited",
-    r"received\s+(?:rs|inr|₹)",
+    r"received\s+(?:from|rs|inr|₹|[rf]\s*\d)",
+    r"received\s+from",
     r"upi/cr",
     r"deposited",
     r"has\s+sent\s+(?:rs|inr|₹)",
@@ -83,12 +85,13 @@ NOT_BANK_EXPLANATIONS: Dict[str, str] = {
 }
 
 BANK_SIGNAL_TOKENS = (
-    "bank", "a/c", "acct", "account", "upi", "gpay", "phonepe", "paytm", "bhim",
-    "credited", "debited", "received", "paid", "balance", "bal", "inr", "rs.", "rs ",
-    "₹", "imps", "neft", "rtgs", "nach", "mandate", "collect", "pin", "kyc",
-    "penalty", "charge", "chrg", "mab", "txn", "utr", "sbi", "hdfc", "icici",
-    "axis", "kotak", "pnb", "canara", "rupees", "rupaye", "बैंक", "खाता",
-    "यूपीआई", "पैसे", "रुपये",
+    "bank", "a/c", "acct", "account", "upi", "gpay", "google pay", "phonepe", "paytm", "bhim",
+    "credited", "debited", "received", "received from", "paid to", "paid you", "payment successful",
+    "transaction successful", "banking name", "request from", "enter upi pin",
+    "balance", "bal", "inr", "rs.", "rs ", "₹", "imps", "neft", "rtgs", "nach", "mandate",
+    "collect", "pin", "kyc", "penalty", "charge", "chrg", "mab", "txn", "utr",
+    "sbi", "hdfc", "icici", "axis", "kotak", "pnb", "canara", "rupees", "rupaye",
+    "बैंक", "खाता", "यूपीआई", "पैसे", "रुपये",
 )
 
 
@@ -131,13 +134,25 @@ def extract_amount(text: str) -> Optional[float]:
     )
     if m2:
         return float(m2.group(1))
+    # Handle ₹ OCR misreads ('R630', 'F630', 'R 1,200') or GPay/PhonePe UI amounts near payment phrases
+    m_ocr_sym = re.search(
+        r"(?:paid\s+to|received\s+from|payment\s+successful|transaction\s+successful|request\s+from|banking\s+name)[\s\S]{0,40}?\b(?:₹|rs\.?|inr|[RF])\s*(\d+(?:\.\d{1,2})?)",
+        scrubbed,
+        flags=re.IGNORECASE,
+    )
+    if m_ocr_sym:
+        return float(m_ocr_sym.group(1))
     m3 = re.search(
-        r"(?:credited|debited|received|paid|penalty|charge|chrg|collect\s+request|amount|avl\s*bal|balance)\s*(?:by|of|for|is|:|-)?\s*(\d+(?:\.\d{1,2})?)",
+        r"(?:credited|debited|received|paid|penalty|charge|chrg|collect\s+request|amount|avl\s*bal|balance)\s*(?:by|of|for|is|:|-)?\s*(?:[RF]\s*)?(\d+(?:\.\d{1,2})?)",
         scrubbed,
         flags=re.IGNORECASE,
     )
     if m3:
         return float(m3.group(1))
+    # Standalone OCR misread 'R630' / 'F1200' anywhere inside a confirmed bank/UPI message
+    m4 = re.search(r"\b[RF](\d{2,6}(?:\.\d{1,2})?)\b", scrubbed)
+    if m4:
+        return float(m4.group(1))
     return None
 
 

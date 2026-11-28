@@ -51,6 +51,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  deleteLedgerEntry: (entryId: number) =>
+    request<{ ok: boolean; deleted_id: number }>(`/api/ledger/${entryId}`, {
+      method: "DELETE",
+    }),
+
   parseVoice: (payload: { transcript: string; language: string; active_tab: string }) =>
     request<VoiceParseResponse>("/api/voice/parse", {
       method: "POST",

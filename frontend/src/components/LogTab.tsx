@@ -19,6 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   Share2,
+  Trash2,
   Users,
   Volume2,
   Wrench,
@@ -73,6 +74,7 @@ interface LogTabProps {
   onStopListening?: () => void;
   onCancelListening?: () => void;
   onRunPromptText?: (text: string) => void;
+  onDeleteEntry?: (entryId: number) => Promise<void>;
   onNavigateTab: (tab: TabId) => void;
 }
 
@@ -101,11 +103,15 @@ export const LogTab: React.FC<LogTabProps> = ({
   onStopListening,
   onCancelListening,
   onRunPromptText,
+  onDeleteEntry,
   onNavigateTab,
 }) => {
   const t = TRANSLATIONS[language];
   const [viewMode, setViewMode] = useState<"assistant" | "worklog">("assistant");
   const [selectedFilterCardId, setSelectedFilterCardId] = useState<number | null>(null);
+  const [selectedLedgerEntry, setSelectedLedgerEntry] = useState<LedgerEntry | null>(null);
+  const [confirmDeleteStep, setConfirmDeleteStep] = useState(false);
+  const [deletingEntry, setDeletingEntry] = useState(false);
   const [draftItems, setDraftItems] = useState<LedgerItemDraft[]>([]);
   const [draftCard, setDraftCard] = useState<WorkCardCreate | null>(null);
   const [editingDraft, setEditingDraft] = useState(false);
@@ -612,6 +618,16 @@ export const LogTab: React.FC<LogTabProps> = ({
               </button>
             </div>
 
+            {/* Messy Speech -> Structured Ledger Quote Strip */}
+            {(pendingParse?.raw_transcript || pendingParse?.normalized_transcript) && (
+              <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 text-[11.5px] text-[#475569] leading-snug">
+                <span className="font-bold text-[#64748B] mr-1">{t.heardQuoteLabel}:</span>
+                <span className="italic text-[#0F172A]">
+                  “{pendingParse.raw_transcript || pendingParse.normalized_transcript}”
+                </span>
+              </div>
+            )}
+
             {pendingParse?.corrections && pendingParse.corrections.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {pendingParse.corrections.map((corr, idx) => (
@@ -1110,7 +1126,15 @@ export const LogTab: React.FC<LogTabProps> = ({
                   const dayBadge = isEarning ? formatDayBadge(entry.days, language) : null;
 
                   return (
-                    <div key={entry.id} className="flex items-stretch">
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedLedgerEntry(entry);
+                        setConfirmDeleteStep(false);
+                      }}
+                      className="w-full text-left flex items-stretch hover:bg-[#F8FAFC] transition-colors"
+                    >
                       <div className={`w-1 shrink-0 ${leftStrip}`} />
 
                       <div className="px-3 py-2.5 flex-1 flex items-center justify-between gap-2.5 min-w-0">
@@ -1165,7 +1189,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                           </div>
                         </div>
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -1179,6 +1203,89 @@ export const LogTab: React.FC<LogTabProps> = ({
           )}
         </div>
       </section>
+        </div>
+      )}
+
+      {/* Minimal Ledger Entry Action Sheet (Listen Aloud + Safe Confirm Delete) */}
+      {selectedLedgerEntry && (
+        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-[2px] flex items-end justify-center p-3 no-print">
+          <div className="w-full max-w-[384px] bg-white rounded-[24px] border border-[#E2E8F0] shadow-2xl p-4 space-y-3 animate-slideUp">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-[#64748B] truncate">
+                  {selectedLedgerEntry.client_name}
+                </div>
+                <div className="text-lg font-extrabold text-[#0F172A] tabular-nums whitespace-nowrap mt-0.5">
+                  {selectedLedgerEntry.entry_type === "advance" ||
+                  selectedLedgerEntry.entry_type === "payment"
+                    ? "-"
+                    : "+"}
+                  {formatINR(selectedLedgerEntry.amount)}
+                </div>
+                <p className="text-xs text-[#475569] mt-0.5">
+                  {localizeLedgerNote(selectedLedgerEntry.note, language)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedLedgerEntry(null);
+                  setConfirmDeleteStep(false);
+                }}
+                aria-label={t.cancel}
+                className="p-1.5 rounded-full bg-[#F1F5F9] text-[#475569] shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  onSpeak(
+                    `${selectedLedgerEntry.client_name}: ${formatINR(selectedLedgerEntry.amount)}, ${localizeLedgerNote(
+                      selectedLedgerEntry.note,
+                      language
+                    )}`
+                  );
+                }}
+                className="flex-1 h-11 px-3 rounded-[12px] bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Volume2 className="w-4 h-4" />
+                <span>{t.listenAloud}</span>
+              </button>
+
+              {onDeleteEntry && (
+                <button
+                  type="button"
+                  disabled={deletingEntry}
+                  onClick={async () => {
+                    if (!confirmDeleteStep) {
+                      setConfirmDeleteStep(true);
+                      return;
+                    }
+                    setDeletingEntry(true);
+                    try {
+                      await onDeleteEntry(selectedLedgerEntry.id);
+                      setSelectedLedgerEntry(null);
+                      setConfirmDeleteStep(false);
+                    } finally {
+                      setDeletingEntry(false);
+                    }
+                  }}
+                  className={`flex-1 h-11 px-3 rounded-[12px] font-bold text-xs flex items-center justify-center gap-1.5 transition-colors ${
+                    confirmDeleteStep
+                      ? "bg-[#DC2626] hover:bg-[#B91C1C] text-white"
+                      : "bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] text-[#DC2626]"
+                  }`}
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>{confirmDeleteStep ? t.confirmDeleteBtn : t.deleteEntryBtn}</span>
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

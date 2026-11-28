@@ -115,6 +115,7 @@ class VoiceParseResponse(BaseModel):
     uncertain_field: Optional[Literal["amount", "client"]] = None
     readback_text: str
     speech_text: Optional[str] = None
+    raw_transcript: str = ""
     normalized_transcript: str = ""
     settlement_summary: Optional[ClientDueSummary] = None
     corrections: List[SelfCorrectionItem] = Field(default_factory=list)

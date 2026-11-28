@@ -99,6 +99,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>("log");
   const [isOffline, setIsOffline] = useState(false);
   const [snapshotHighlight, setSnapshotHighlight] = useState(false);
+  const [openTypeBarSignal, setOpenTypeBarSignal] = useState(0);
 
   const triggerSnapshotHighlight = useCallback(() => {
     setSnapshotHighlight(true);
@@ -221,6 +222,7 @@ export default function App() {
     startListening,
     stopListening,
     abortListening,
+    unlockAudio,
     speak,
     stopSpeaking,
     replayLast,
@@ -232,7 +234,14 @@ export default function App() {
     onTranscriptFinal: (transcript) => {
       processTranscriptRef.current(transcript);
     },
-    onSpeechError: (msg) => showToast(msg, "info"),
+    onSpeechError: (msg) => {
+      if (msg === "__MIC_UNSUPPORTED__") {
+        setOpenTypeBarSignal((s) => s + 1);
+        showToast(t.micUnsupportedMsg, "info");
+      } else {
+        showToast(msg, "info");
+      }
+    },
   });
 
   const handleToggleMute = useCallback(() => {
@@ -394,6 +403,7 @@ export default function App() {
   };
 
   const handleWelcomeGetStarted = () => {
+    unlockAudio();
     setShowWelcomeScreen(false);
     if (!savedLang) {
       setShowLanguageScreen(true);
@@ -404,6 +414,7 @@ export default function App() {
   };
 
   const handleSelectLanguage = (code: LanguageCode, speakWelcome = true) => {
+    unlockAudio();
     localStorage.setItem(LS_LANGUAGE_KEY, code);
     setSavedLang(code);
     setShowLanguageScreen(false);
@@ -411,6 +422,13 @@ export default function App() {
     if (speakWelcome) {
       speak(TRANSLATIONS[code].welcomeGreeting, code);
     }
+  };
+
+  const handleDeleteLedgerEntry = async (entryId: number) => {
+    await api.deleteLedgerEntry(entryId);
+    await refreshData();
+    playSuccess(audioMuted);
+    showToast(t.entryDeletedMsg, "info");
   };
 
   const handleQuickLogDay = (card: WorkCard) => {
@@ -660,6 +678,7 @@ export default function App() {
                   onStopListening={stopListening}
                   onCancelListening={abortListening}
                   onRunPromptText={(txt) => processTranscript(txt, "log")}
+                  onDeleteEntry={handleDeleteLedgerEntry}
                   onNavigateTab={setActiveTab}
                 />
               )}
@@ -699,6 +718,7 @@ export default function App() {
               audioMuted={audioMuted}
               pendingDuesCount={pendingDuesCount}
               hasScamAlert={hasScamAlert}
+              openTypeBarSignal={openTypeBarSignal}
               onSelectTab={setActiveTab}
               onMicTap={handleMicTap}
               onMicStartHold={startListening}

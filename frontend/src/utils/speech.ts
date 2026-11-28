@@ -220,6 +220,41 @@ export interface SpeakSessionHandle {
   cancel: () => void;
 }
 
+const SILENT_WAV_DATA_URI =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+let audioAutoplayPrimed = false;
+
+/**
+ * Silently prime an HTMLAudioElement during the first user gesture so Chrome/Safari
+ * autoplay policies never block subsequent async POST /api/tts neural audio responses.
+ */
+export function unlockSpeechAudio(audioElement?: HTMLAudioElement | null): void {
+  if (audioAutoplayPrimed || typeof window === "undefined") return;
+  audioAutoplayPrimed = true;
+  const el = audioElement || new Audio();
+  try {
+    el.muted = true;
+    el.src = SILENT_WAV_DATA_URI;
+    const p = el.play();
+    if (p && typeof p.then === "function") {
+      p.then(() => {
+        el.pause();
+        el.muted = false;
+        el.removeAttribute("src");
+      }).catch(() => {
+        el.muted = false;
+        audioAutoplayPrimed = false;
+      });
+    } else {
+      el.muted = false;
+    }
+  } catch {
+    el.muted = false;
+    audioAutoplayPrimed = false;
+  }
+}
+
 const NEURAL_LABEL: Record<LanguageCode, string> = {
   hi: "Neural Voice (Swara)",
   hinglish: "Neural Voice (Swara)",

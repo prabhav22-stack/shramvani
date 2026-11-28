@@ -235,6 +235,15 @@ export interface UIStrings {
   snapshotUpdatedSub: string;
   assistantViewTab: string;
   workLogViewTab: string;
+  heardQuoteLabel: string;
+  deleteEntryBtn: string;
+  confirmDeleteBtn: string;
+  fullPayBtn: string;
+  partialPayBtn: string;
+  editAmountBtn: string;
+  loanKycFooter: string;
+  micUnsupportedMsg: string;
+  entryDeletedMsg: string;
 }
 
 export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
@@ -379,6 +388,15 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     snapshotUpdatedSub: "Khata summary updated",
     assistantViewTab: "Voice Sahayak",
     workLogViewTab: "Kaam aur Khata",
+    heardQuoteLabel: "Suna gaya",
+    deleteEntryBtn: "Entry Hatayein",
+    confirmDeleteBtn: "Pakka Hatayein?",
+    fullPayBtn: "Poora",
+    partialPayBtn: "Aanshik",
+    editAmountBtn: "Rakam Badlein",
+    loanKycFooter: "Verified Informal Income Proof — Bank / Micro-Loan KYC ke liye taiyaar",
+    micUnsupportedMsg: "Is browser mein mic nahi chal raha — neeche type karein.",
+    entryDeletedMsg: "Entry hata di gayi",
   },
   hi: {
     brandTagline: "डिजिटल बही-खाता",
@@ -521,6 +539,15 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     snapshotUpdatedSub: "खाते का सारांश अपडेट हुआ",
     assistantViewTab: "वॉयस सहायक",
     workLogViewTab: "काम व खाता",
+    heardQuoteLabel: "सुना गया",
+    deleteEntryBtn: "एंट्री हटाएं",
+    confirmDeleteBtn: "पक्का हटाएं?",
+    fullPayBtn: "पूरा",
+    partialPayBtn: "आंशिक",
+    editAmountBtn: "राशि बदलें",
+    loanKycFooter: "सत्यापित आय प्रमाण — बैंक / माइक्रो-लोन KYC के लिए तैयार",
+    micUnsupportedMsg: "इस ब्राउज़र में माइक उपलब्ध नहीं है — नीचे टाइप करें।",
+    entryDeletedMsg: "एंट्री हटा दी गई",
   },
   ta: {
     brandTagline: "டிஜிட்டல் கணக்கு",
@@ -657,6 +684,15 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     snapshotUpdatedSub: "கணக்கு சுருக்கம் புதுப்பிக்கப்பட்டது",
     assistantViewTab: "குரல் உதவியாளர்",
     workLogViewTab: "வேலை & கணக்கு",
+    heardQuoteLabel: "கேட்டது",
+    deleteEntryBtn: "பதிவை நீக்கு",
+    confirmDeleteBtn: "உறுதியாக நீக்கவா?",
+    fullPayBtn: "முழுமை",
+    partialPayBtn: "பகுதி",
+    editAmountBtn: "தொகை திருத்து",
+    loanKycFooter: "சரிபார்க்கப்பட்ட வருமானச் சான்று — வங்கி / கடன் KYC-க்கு தயார்",
+    micUnsupportedMsg: "இந்த உலாவியில் மைக் இல்லை — கீழே தட்டச்சு செய்யவும்.",
+    entryDeletedMsg: "பதிவு நீக்கப்பட்டது",
   },
   te: {
     brandTagline: "డిజిటల్ ఖాతా",
@@ -789,6 +825,15 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     snapshotUpdatedSub: "ఖాతా సారాంశం అప్‌డేట్ అయింది",
     assistantViewTab: "వాయిస్ సహాయకుడు",
     workLogViewTab: "పని & ఖాతా",
+    heardQuoteLabel: "వినిపించింది",
+    deleteEntryBtn: "నమోదు తొలగించు",
+    confirmDeleteBtn: "ఖచ్చితంగా తొలగించాలా?",
+    fullPayBtn: "పూర్తి",
+    partialPayBtn: "పాక్షికం",
+    editAmountBtn: "మొత్తం మార్చు",
+    loanKycFooter: "ధృవీకరించబడిన ఆదాయ రుజువు — బ్యాంక్ / లోన్ KYC కి సిద్ధం",
+    micUnsupportedMsg: "ఈ బ్రౌజర్‌లో మైక్ లేదు — క్రింద టైప్ చేయండి.",
+    entryDeletedMsg: "నమోదు తొలగించబడింది",
   },
   mr: {
     brandTagline: "डिजिटल वही-खाते",
@@ -921,6 +966,15 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     snapshotUpdatedSub: "खाते सारांश अपडेट झाला",
     assistantViewTab: "व्हॉइस सहाय्यक",
     workLogViewTab: "काम व खाते",
+    heardQuoteLabel: "ऐकले",
+    deleteEntryBtn: "नोंद हटवा",
+    confirmDeleteBtn: "नक्की हटवायचे?",
+    fullPayBtn: "पूर्ण",
+    partialPayBtn: "अंशतः",
+    editAmountBtn: "रक्कम बदला",
+    loanKycFooter: "प्रमाणित उत्पन्न पुरावा — बँक / मायक्रो-लोन KYC साठी तयार",
+    micUnsupportedMsg: "या ब्राउझरमध्ये माइक उपलब्ध नाही — खाली टाइप करा.",
+    entryDeletedMsg: "नोंद हटवली",
   },
   kn: {
     brandTagline: "ಡಿಜಿಟಲ್ ಖಾತೆ",
@@ -1053,6 +1107,15 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     snapshotUpdatedSub: "ಖಾತೆ ಸಾರಾಂಶ ನವೀಕರಿಸಲಾಗಿದೆ",
     assistantViewTab: "ಧ್ವನಿ ಸಹಾಯಕ",
     workLogViewTab: "ಕೆಲಸ & ಖಾತೆ",
+    heardQuoteLabel: "ಕೇಳಿಸಿದ್ದು",
+    deleteEntryBtn: "ನಮೂದು ಅಳಿಸಿ",
+    confirmDeleteBtn: "ಖಚಿತವಾಗಿ ಅಳಿಸಬೇಕೆ?",
+    fullPayBtn: "ಪೂರ್ಣ",
+    partialPayBtn: "ಭಾಗಶಃ",
+    editAmountBtn: "ಮೊತ್ತ ತಿದ್ದಿ",
+    loanKycFooter: "ದೃಢೀಕೃತ ಆದಾಯ ಪುರಾವೆ — ಬ್ಯಾಂಕ್ / ಸಾಲದ KYC ಗೆ ಸಿದ್ಧ",
+    micUnsupportedMsg: "ಈ ಬ್ರೌಸರ್‌ನಲ್ಲಿ ಮೈಕ್ ಲಭ್ಯವಿಲ್ಲ — ಕೆಳಗೆ ಟೈಪ್ ಮಾಡಿ.",
+    entryDeletedMsg: "ನಮೂದು ಅಳಿಸಲಾಗಿದೆ",
   },
   bn: {
     brandTagline: "ডিজিটাল খাতা",
@@ -1185,6 +1248,15 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     snapshotUpdatedSub: "খাতার সারাংশ আপডেট হয়েছে",
     assistantViewTab: "ভয়েস সহকারী",
     workLogViewTab: "কাজ ও খাতা",
+    heardQuoteLabel: "শোনা হয়েছে",
+    deleteEntryBtn: "এন্ট্রি মুছুন",
+    confirmDeleteBtn: "নিশ্চিত মুছবেন?",
+    fullPayBtn: "সম্পূর্ণ",
+    partialPayBtn: "আংশিক",
+    editAmountBtn: "টাকা বদলান",
+    loanKycFooter: "যাচাইকৃত আয়ের প্রমাণ — ব্যাঙ্ক / ঋণ KYC-এর জন্য প্রস্তুত",
+    micUnsupportedMsg: "এই ব্রাউজারে মাইক নেই — নিচে টাইপ করুন।",
+    entryDeletedMsg: "এন্ট্রি মুছে ফেলা হয়েছে",
   },
   gu: {
     brandTagline: "ડિજિટલ વહી-ખાતું",
@@ -1317,6 +1389,15 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     snapshotUpdatedSub: "ખાતાનો સારાંશ અપડેટ થયો",
     assistantViewTab: "વૉઇસ સહાયક",
     workLogViewTab: "કામ અને ખાતું",
+    heardQuoteLabel: "સાંભળ્યું",
+    deleteEntryBtn: "નોંધ કાઢી નાખો",
+    confirmDeleteBtn: "ખાતરીપૂર્વક કાઢવું છે?",
+    fullPayBtn: "પૂરું",
+    partialPayBtn: "અંશતઃ",
+    editAmountBtn: "રકમ બદલો",
+    loanKycFooter: "ચકાસાયેલ આવક પુરાવો — બેંક / લોન KYC માટે તૈયાર",
+    micUnsupportedMsg: "આ બ્રાઉઝરમાં માઇક નથી — નીચે ટાઇપ કરો.",
+    entryDeletedMsg: "નોંધ કાઢી નાખવામાં આવી",
   },
   ml: {
     brandTagline: "ഡിജിറ്റൽ കണക്ക്",
@@ -1449,6 +1530,15 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     snapshotUpdatedSub: "കണക്ക് സംഗ്രഹം പുതുക്കി",
     assistantViewTab: "വോയിസ് സഹായി",
     workLogViewTab: "ജോലിയും കണക്കും",
+    heardQuoteLabel: "കേട്ടത്",
+    deleteEntryBtn: "രേഖ നീക്കം ചെയ്യുക",
+    confirmDeleteBtn: "ഉറപ്പായും നീക്കണോ?",
+    fullPayBtn: "പൂർണ്ണമായി",
+    partialPayBtn: "ഭാഗികമായി",
+    editAmountBtn: "തുക മാറ്റുക",
+    loanKycFooter: "പരിശോധിച്ച വരുമാന രേഖ — ബാങ്ക് / ലോൺ KYC-ക്ക് തയ്യാർ",
+    micUnsupportedMsg: "ഈ ബ്രൗസറിൽ മൈക്ക് ലഭ്യമല്ല — താഴെ ടൈപ്പ് ചെയ്യുക.",
+    entryDeletedMsg: "രേഖ നീക്കം ചെയ്തു",
   },
   en: {
     brandTagline: "Digital Bahi-Khata",
@@ -1585,6 +1675,15 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     snapshotUpdatedSub: "Ledger balance & snapshot updated",
     assistantViewTab: "Assistant",
     workLogViewTab: "Work & Log",
+    heardQuoteLabel: "Heard",
+    deleteEntryBtn: "Delete Entry",
+    confirmDeleteBtn: "Confirm Delete?",
+    fullPayBtn: "Full",
+    partialPayBtn: "Partial",
+    editAmountBtn: "Edit Amount",
+    loanKycFooter: "Verified Informal Income Proof — Ready for Bank / Micro-Loan KYC",
+    micUnsupportedMsg: "Mic unavailable in this browser — type below.",
+    entryDeletedMsg: "Entry deleted cleanly",
   },
 };
 

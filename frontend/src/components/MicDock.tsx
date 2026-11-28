@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Keyboard,
@@ -25,6 +25,7 @@ interface MicDockProps {
   audioMuted: boolean;
   pendingDuesCount: number;
   hasScamAlert: boolean;
+  openTypeBarSignal?: number;
   onSelectTab: (tab: TabId) => void;
   onMicTap: () => void;
   onMicStartHold: () => void;
@@ -44,6 +45,7 @@ export const MicDock: React.FC<MicDockProps> = ({
   audioMuted,
   pendingDuesCount,
   hasScamAlert,
+  openTypeBarSignal = 0,
   onSelectTab,
   onMicTap,
   onMicStartHold,
@@ -56,6 +58,13 @@ export const MicDock: React.FC<MicDockProps> = ({
   const [showTypeBar, setShowTypeBar] = useState(false);
   const [showHints, setShowHints] = useState(false);
   const [typedText, setTypedText] = useState("");
+
+  useEffect(() => {
+    if (openTypeBarSignal > 0) {
+      setShowHints(false);
+      setShowTypeBar(true);
+    }
+  }, [openTypeBarSignal]);
 
   // Track Hold-to-Talk vs Tap-to-Talk (>350ms = hold)
   const holdTimerRef = useRef<number | null>(null);

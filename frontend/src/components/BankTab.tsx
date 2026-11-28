@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Edit3,
   ImagePlus,
   Info,
   ShieldAlert,
@@ -13,7 +14,7 @@ import {
 import { TRANSLATIONS } from "../i18n/translations";
 import { BankAlert, LanguageCode } from "../types";
 import { formatINR, formatRelativeDateTime } from "../utils/format";
-import { blobToBase64, extractTextFromScreenshot } from "../utils/ocr";
+import { blobToBase64, extractTextFromScreenshot, prewarmOcrWorker } from "../utils/ocr";
 
 interface BankTabProps {
   language: LanguageCode;
@@ -70,6 +71,16 @@ export const BankTab: React.FC<BankTabProps> = ({
   const [question, setQuestion] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
   const [expandedSmsIds, setExpandedSmsIds] = useState<Record<number, boolean>>({});
+  const [editingCreditAmt, setEditingCreditAmt] = useState(false);
+  const [creditAmtInput, setCreditAmtInput] = useState("");
+  const [alertAmtOverrides, setAlertAmtOverrides] = useState<Record<number, number>>({});
+  const [editingAlertId, setEditingAlertId] = useState<number | null>(null);
+  const [editingAlertDraft, setEditingAlertDraft] = useState("");
+
+  useEffect(() => {
+    // Lazily warm up OCR worker in the background when user opens Bank tab
+    prewarmOcrWorker().catch(() => {});
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -224,47 +235,92 @@ export const BankTab: React.FC<BankTabProps> = ({
         </div>
       )}
 
-      {/* 3. Auto-Matched Credit 1-Tap Action Card */}
-      {latestMatchedCredit && latestMatchedCredit.matched_card_id && (
-        <div className="rounded-[16px] bg-[#F0FDF4] border-2 border-[#16A34A] p-3.5 shadow-md space-y-2.5 animate-slideUp">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[#15803D] font-bold text-sm">
-              <CheckCircle2 className="w-5 h-5 text-[#16A34A] shrink-0" />
-              <span>{t.autoMatchedLabel}</span>
+      {/* 3. Auto-Matched Credit 1-Tap Action Card (with 1-tap inline Edit Amount) */}
+      {latestMatchedCredit &&
+        latestMatchedCredit.matched_card_id &&
+        (() => {
+          const defaultAmt =
+            alertAmtOverrides[latestMatchedCredit.id] ??
+            (latestMatchedCredit.amount || latestMatchedCredit.matched_pending_amount || 0);
+          const effectiveAmt = editingCreditAmt
+            ? Math.max(0, Number(creditAmtInput) || 0)
+            : defaultAmt;
+
+          return (
+            <div className="rounded-[16px] bg-[#F0FDF4] border-2 border-[#16A34A] p-3.5 shadow-md space-y-2.5 animate-slideUp">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[#15803D] font-bold text-sm">
+                  <CheckCircle2 className="w-5 h-5 text-[#16A34A] shrink-0" />
+                  <span>{t.autoMatchedLabel}</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {editingCreditAmt ? (
+                    <div className="flex items-center gap-1 bg-white border border-[#16A34A] rounded-lg px-2 py-0.5">
+                      <span className="text-xs font-bold text-[#15803D]">₹</span>
+                      <input
+                        type="number"
+                        autoFocus
+                        value={creditAmtInput}
+                        onChange={(e) => setCreditAmtInput(e.target.value)}
+                        onBlur={() => {
+                          const parsed = Number(creditAmtInput);
+                          if (Number.isFinite(parsed) && parsed > 0) {
+                            setAlertAmtOverrides((prev) => ({
+                              ...prev,
+                              [latestMatchedCredit.id]: parsed,
+                            }));
+                          }
+                          setEditingCreditAmt(false);
+                        }}
+                        className="w-16 text-right font-extrabold text-sm text-[#0F172A] bg-transparent focus:outline-none tabular-nums"
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <span className="text-base font-extrabold text-[#16A34A] tabular-nums whitespace-nowrap">
+                        {formatINR(effectiveAmt)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreditAmtInput(String(Math.round(defaultAmt)));
+                          setEditingCreditAmt(true);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-[#BBF7D0] text-[10px] font-bold text-[#15803D] hover:bg-[#DCFCE7]"
+                      >
+                        <Edit3 className="w-2.5 h-2.5" />
+                        <span>{t.editAmountBtn}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="text-xs font-medium text-[#166534] leading-relaxed">
+                {latestMatchedCredit.matched_client_name} — {latestMatchedCredit.plain_summary}
+              </div>
+
+              <button
+                type="button"
+                disabled={effectiveAmt <= 0}
+                onClick={() =>
+                  onMarkPaidFromMatch(
+                    latestMatchedCredit.matched_card_id!,
+                    effectiveAmt,
+                    latestMatchedCredit.matched_client_name || "Client"
+                  )
+                }
+                className="w-full h-11 px-4 rounded-[12px] bg-[#16A34A] hover:bg-[#15803D] disabled:bg-slate-300 text-white font-bold text-xs shadow-sm flex items-center justify-center gap-2 transition-colors"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>
+                  {latestMatchedCredit.matched_client_name}:{" "}
+                  <span className="whitespace-nowrap">{formatINR(effectiveAmt)}</span> {t.markPaid}
+                </span>
+              </button>
             </div>
-            <span className="text-base font-extrabold text-[#16A34A] tabular-nums whitespace-nowrap">
-              {formatINR(
-                latestMatchedCredit.amount || latestMatchedCredit.matched_pending_amount || 0
-              )}
-            </span>
-          </div>
-
-          <div className="text-xs font-medium text-[#166534] leading-relaxed">
-            {latestMatchedCredit.matched_client_name} — {latestMatchedCredit.plain_summary}
-          </div>
-
-          <button
-            type="button"
-            onClick={() =>
-              onMarkPaidFromMatch(
-                latestMatchedCredit.matched_card_id!,
-                latestMatchedCredit.amount || latestMatchedCredit.matched_pending_amount || 0,
-                latestMatchedCredit.matched_client_name || "Client"
-              )
-            }
-            className="w-full h-11 px-4 rounded-[12px] bg-[#16A34A] hover:bg-[#15803D] text-white font-bold text-xs shadow-sm flex items-center justify-center gap-2 transition-colors"
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>
-              {latestMatchedCredit.matched_client_name}:{" "}
-              {formatINR(
-                latestMatchedCredit.amount || latestMatchedCredit.matched_pending_amount || 0
-              )}{" "}
-              {t.markPaid}
-            </span>
-          </button>
-        </div>
-      )}
+          );
+        })()}
 
       {/* 4. Clean, Zero-Jargon Screenshot Upload Card */}
       <div className="rounded-[16px] bg-white border border-[#E2E8F0] p-4 shadow-[0_4px_14px_rgba(15,23,42,0.05)] space-y-3">
@@ -408,10 +464,45 @@ export const BankTab: React.FC<BankTabProps> = ({
                   <span className="text-[11px] font-bold uppercase text-[#475569]">
                     {alert.category}
                   </span>
-                  {alert.amount !== null && (
-                    <span className="text-base font-extrabold text-[#0F172A] tabular-nums whitespace-nowrap">
-                      {formatINR(alert.amount)}
-                    </span>
+                  {editingAlertId === alert.id ? (
+                    <div className="flex items-center gap-1 bg-white border border-[#1D4ED8] rounded-lg px-2 py-0.5">
+                      <span className="text-xs font-bold text-[#1D4ED8]">₹</span>
+                      <input
+                        type="number"
+                        autoFocus
+                        value={editingAlertDraft}
+                        onChange={(e) => setEditingAlertDraft(e.target.value)}
+                        onBlur={() => {
+                          const parsed = Number(editingAlertDraft);
+                          if (Number.isFinite(parsed) && parsed > 0) {
+                            setAlertAmtOverrides((prev) => ({ ...prev, [alert.id]: parsed }));
+                          }
+                          setEditingAlertId(null);
+                        }}
+                        className="w-16 text-right font-extrabold text-sm text-[#0F172A] bg-transparent focus:outline-none tabular-nums"
+                      />
+                    </div>
+                  ) : (
+                    (alertAmtOverrides[alert.id] ?? alert.amount) !== null && (
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="text-base font-extrabold text-[#0F172A] tabular-nums whitespace-nowrap">
+                          {formatINR((alertAmtOverrides[alert.id] ?? alert.amount) || 0)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingAlertDraft(
+                              String(Math.round((alertAmtOverrides[alert.id] ?? alert.amount) || 0))
+                            );
+                            setEditingAlertId(alert.id);
+                          }}
+                          aria-label={t.editAmountBtn}
+                          className="p-1 rounded-full bg-white/80 border border-[#E2E8F0] text-[#475569] hover:text-[#1D4ED8]"
+                        >
+                          <Edit3 className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    )
                   )}
                 </div>
 

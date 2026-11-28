@@ -454,6 +454,15 @@ def undo_ledger(payload: LedgerUndoRequest) -> Dict[str, object]:
     return {"ok": True}
 
 
+@app.delete("/api/ledger/{entry_id}")
+def delete_ledger_entry(entry_id: int) -> Dict[str, object]:
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM ledger_entries WHERE id = ?", (entry_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Ledger entry not found")
+    return {"ok": True, "deleted_id": entry_id}
+
+
 @app.post("/api/tts")
 async def generate_tts(payload: TTSRequest) -> Response:
     try:
