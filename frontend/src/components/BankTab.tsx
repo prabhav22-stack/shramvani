@@ -9,25 +9,20 @@ import {
   Info,
   ShieldAlert,
   ShieldCheck,
+  PhoneCall,
   Volume2,
   X,
 } from "lucide-react";
 import { TRANSLATIONS } from "../i18n/translations";
 import { BankAlert, LanguageCode } from "../types";
 import { formatINR, formatRelativeDateTime } from "../utils/format";
-import { blobToBase64, extractTextFromScreenshot, prewarmOcrWorker } from "../utils/ocr";
 
 interface BankTabProps {
   language: LanguageCode;
   alerts: BankAlert[];
-  apiKeySet?: boolean;
+  isOffline?: boolean;
   onAnalyzeSms: (smsText: string, question?: string) => Promise<BankAlert>;
-  onAnalyzeImage?: (payload: {
-    image_base64: string;
-    mime_type: string;
-    extracted_text?: string;
-    question?: string;
-  }) => Promise<BankAlert>;
+  onAnalyzeImage: (file: File, question?: string) => Promise<BankAlert>;
   onMarkPaidFromMatch: (cardId: number, amount: number, clientName: string) => Promise<void>;
   onSpeak: (text: string, opts?: { urgent?: boolean }) => void;
 }
@@ -56,7 +51,7 @@ const SAMPLE_CHIPS = [
 export const BankTab: React.FC<BankTabProps> = ({
   language,
   alerts,
-  apiKeySet = false,
+  isOffline = false,
   onAnalyzeSms,
   onAnalyzeImage,
   onMarkPaidFromMatch,
@@ -67,7 +62,6 @@ export const BankTab: React.FC<BankTabProps> = ({
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
-  const [checkProgress, setCheckProgress] = useState(0);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
@@ -80,11 +74,6 @@ export const BankTab: React.FC<BankTabProps> = ({
   const [editingAlertDraft, setEditingAlertDraft] = useState("");
 
   useEffect(() => {
-    // Lazily pre-warm image reader in background when Bank tab opens
-    prewarmOcrWorker().catch(() => {});
-  }, []);
-
-  useEffect(() => {
     return () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
@@ -93,10 +82,19 @@ export const BankTab: React.FC<BankTabProps> = ({
   const handleAnalyzeText = async (textToUse: string) => {
     const target = textToUse.trim();
     if (!target) return;
+    if (isOffline) {
+      const msg =
+        language === "en"
+          ? "Offline mode is on. Connect to check bank alerts."
+          : "ऑफलाइन हैं जी — इंटरनेट आने पर बैंक अलर्ट जाँचें।";
+      setNoticeMsg(msg);
+      onSpeak(msg);
+      return;
+    }
     setAnalyzing(true);
     try {
       const alert = await onAnalyzeSms(target, question.trim() || undefined);
-      if (alert.category === "not_bank") {
+      if (alert.category === "not_bank" || alert.category === "unreadable") {
         setNoticeMsg(alert.plain_summary);
       } else {
         setNoticeMsg(null);
@@ -110,43 +108,32 @@ export const BankTab: React.FC<BankTabProps> = ({
     }
   };
 
-  const processScreenshotFile = async (file: File | Blob) => {
+  const processScreenshotFile = async (file: File) => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     const objUrl = URL.createObjectURL(file);
     setPreviewUrl(objUrl);
+
+    if (isOffline) {
+      const msg =
+        language === "en"
+          ? "You are offline. Connect to the internet to check screenshots."
+          : "आप ऑफलाइन हैं जी। स्क्रीनशॉट जाँचने के लिए इंटरनेट चालू करें।";
+      setNoticeMsg(msg);
+      onSpeak(msg);
+      return;
+    }
+
     setNoticeMsg(null);
     setChecking(true);
-    setCheckProgress(10);
-
     try {
-      if (apiKeySet && onAnalyzeImage) {
-        setCheckProgress(40);
-        const imageBase64 = await blobToBase64(file);
-        setCheckProgress(78);
-        const alert = await onAnalyzeImage({
-          image_base64: imageBase64,
-          mime_type: file.type || "image/png",
-          question: question.trim() || undefined,
-        });
-        setCheckProgress(100);
-        if (alert.category === "not_bank") {
-          setNoticeMsg(alert.plain_summary);
-        }
-        if (alert.is_scam) {
-          setRukoModalAlert(alert);
-        }
-        setQuestion("");
-        return;
+      const alert = await onAnalyzeImage(file, question.trim() || undefined);
+      if (alert.category === "not_bank" || alert.category === "unreadable") {
+        setNoticeMsg(alert.plain_summary);
       }
-
-      const extracted = await extractTextFromScreenshot(file, (pct) => setCheckProgress(pct));
-      const cleanAlnum = extracted.text.replace(/[^A-Za-z0-9\u0900-\u097F]/g, "");
-      if (!extracted.text || cleanAlnum.length < 12 || extracted.confidence < 35) {
-        setNoticeMsg(t.ocrRetryMsg);
-        onSpeak(t.ocrRetryMsg);
-        return;
+      if (alert.is_scam) {
+        setRukoModalAlert(alert);
       }
-      await handleAnalyzeText(extracted.text);
+      setQuestion("");
     } catch {
       setNoticeMsg(t.ocrRetryMsg);
       onSpeak(t.ocrRetryMsg);
@@ -224,16 +211,28 @@ export const BankTab: React.FC<BankTabProps> = ({
             {latestScam.plain_summary}
           </p>
 
-          <button
-            type="button"
-            onClick={() =>
-              onSpeak(latestScam.speech_text || latestScam.plain_summary, { urgent: true })
-            }
-            className="w-full h-11 px-4 rounded-[12px] bg-white hover:bg-rose-50 text-[#B91C1C] font-extrabold text-xs flex items-center justify-center gap-2 transition-colors"
-          >
-            <Volume2 className="w-4 h-4" />
-            <span>{t.replayWarning}</span>
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onSpeak(latestScam.speech_text || latestScam.plain_summary, { urgent: true })
+              }
+              className="h-11 px-3 rounded-[12px] bg-white hover:bg-rose-50 text-[#B91C1C] font-extrabold text-xs flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Volume2 className="w-4 h-4 shrink-0" />
+              <span className="truncate">{t.replayWarning}</span>
+            </button>
+
+            <a
+              href="tel:1930"
+              className="h-11 px-3 rounded-[12px] bg-[#FEF08A] hover:bg-[#FDE047] text-[#7F1D1D] font-extrabold text-xs flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <PhoneCall className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                {language === "en" ? "Call 1930 Helpline" : "1930 पर कॉल करें"}
+              </span>
+            </a>
+          </div>
         </div>
       )}
 
@@ -356,14 +355,9 @@ export const BankTab: React.FC<BankTabProps> = ({
 
               {checking ? (
                 <div className="space-y-1.5">
-                  <div className="text-xs font-bold text-[#1D4ED8]">
-                    {t.ocrScanningText} {checkProgress}%
-                  </div>
+                  <div className="text-xs font-bold text-[#1D4ED8]">{t.ocrScanningText}</div>
                   <div className="h-1.5 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
-                    <div
-                      className="h-full bg-[#1D4ED8] transition-all duration-200"
-                      style={{ width: `${checkProgress}%` }}
-                    />
+                    <div className="h-full w-2/3 bg-[#1D4ED8] animate-pulse rounded-full" />
                   </div>
                 </div>
               ) : (
@@ -605,6 +599,18 @@ export const BankTab: React.FC<BankTabProps> = ({
                 <Volume2 className="w-4 h-4" />
                 <span>{t.replayWarning}</span>
               </button>
+
+              <a
+                href="tel:1930"
+                className="w-full h-11 rounded-[14px] bg-[#FEF08A] hover:bg-[#FDE047] text-[#7F1D1D] font-extrabold text-xs flex items-center justify-center gap-2"
+              >
+                <PhoneCall className="w-4 h-4" />
+                <span>
+                  {language === "en"
+                    ? "Call 1930 Cyber Helpline"
+                    : "साइबर हेल्पलाइन 1930 पर कॉल करें"}
+                </span>
+              </a>
 
               <button
                 type="button"

@@ -22,6 +22,7 @@ export interface WorkerProfile {
   name: string;
   trade: string;
   upiId: string;
+  eshramUan?: string;
   voiceGender?: VoiceGender;
   voiceSpeed?: VoiceSpeed;
 }
@@ -142,7 +143,7 @@ export interface VoiceParseResponse {
 export interface BankAlert {
   id: number;
   raw_text: string;
-  category: "credit" | "charge" | "scam" | "info" | "not_bank";
+  category: "credit" | "charge" | "scam" | "info" | "not_bank" | "unreadable";
   amount: number | null;
   plain_summary: string;
   speech_text?: string | null;
