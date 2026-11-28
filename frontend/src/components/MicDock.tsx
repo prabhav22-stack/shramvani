@@ -13,10 +13,11 @@ import {
   X,
 } from "lucide-react";
 import { TRANSLATIONS } from "../i18n/translations";
-import { LanguageCode, MicState, TabId } from "../types";
+import { LanguageCode, MicState, TabId, VoiceGender } from "../types";
 
 interface MicDockProps {
   language: LanguageCode;
+  voiceGender?: VoiceGender;
   activeTab: TabId;
   micState: MicState;
   interimText: string;
@@ -38,6 +39,7 @@ interface MicDockProps {
 
 export const MicDock: React.FC<MicDockProps> = ({
   language,
+  voiceGender = "female",
   activeTab,
   micState,
   interimText,
@@ -60,12 +62,11 @@ export const MicDock: React.FC<MicDockProps> = ({
   const [showTypeBar, setShowTypeBar] = useState(false);
   const [typedText, setTypedText] = useState("");
 
-  // Distinguish Tap-to-Talk vs Hold-to-Talk (~250ms threshold)
+  // Track Hold-to-Talk vs Tap-to-Talk (~250ms threshold)
   const holdTimerRef = useRef<number | null>(null);
   const isHoldingRef = useRef<boolean>(false);
   const justReleasedHoldRef = useRef<boolean>(false);
 
-  // Only auto-expand keyboard bar if SpeechRecognition is unsupported or fails twice consecutively
   useEffect(() => {
     if (openTypeBarSignal > 0) {
       setShowTypeBar(true);
@@ -110,13 +111,28 @@ export const MicDock: React.FC<MicDockProps> = ({
     onMicTap();
   };
 
+  const genderVerb = (text: string) => {
+    if (voiceGender !== "male" || (language !== "hi" && language !== "hinglish")) return text;
+    return text
+      .replace(/सुन रही हूँ/g, "सुन रहा हूँ")
+      .replace(/जोड़ रही हूँ/g, "जोड़ रहा हूँ")
+      .replace(/बोल रही हूँ/g, "बोल रहा हूँ")
+      .replace(/sun rahi hoon/gi, "sun raha hoon")
+      .replace(/jod rahi hoon/gi, "jod raha hoon")
+      .replace(/bol rahi hoon/gi, "bol raha hoon");
+  };
+
+  const listeningLabel = genderVerb(t.micListening);
+  const processingLabel = genderVerb(t.micProcessing);
+  const speakingLabel = genderVerb(t.micSpeaking);
+
   const stateLabel =
     micState === "listening"
-      ? t.micListening
+      ? listeningLabel
       : micState === "processing"
-      ? t.statusCalculatingCopy
+      ? processingLabel
       : micState === "speaking"
-      ? t.micSpeaking
+      ? speakingLabel
       : t.micIdle;
 
   const silencePct = Math.max(
@@ -128,7 +144,7 @@ export const MicDock: React.FC<MicDockProps> = ({
 
   return (
     <div className="shrink-0 z-30 bg-[#F8FAFC] border-t border-[#E2E8F0] no-print">
-      {/* Collapsible Keyboard Input Bar (hidden by default) */}
+      {/* Collapsible Keyboard Input Drawer (only when toggled or browser unsupported) */}
       {showTypeBar && (
         <form
           onSubmit={handleSendTyped}
@@ -163,17 +179,17 @@ export const MicDock: React.FC<MicDockProps> = ({
         </form>
       )}
 
-      {/* Active Listening / Processing / Speaking Compact Banner (non-Log tabs or speaking) */}
-      {(micState === "speaking" ||
-        (micState === "processing" && activeTab !== "log") ||
+      {/* Floating Dynamic Voice Status Pill (non-Log tabs or speaking) */}
+      {(micState === "processing" ||
+        micState === "speaking" ||
         (micState === "listening" && activeTab !== "log")) && (
         <div className="px-4 pt-2 pb-1 bg-[#F8FAFC] animate-slideUp">
           {micState === "listening" && (
             <div className="rounded-xl bg-[#F0FDFA] border border-[#99F6E4] px-3 py-2 flex items-center justify-between gap-2">
-              <span className="text-[13px] font-semibold text-[#0D9488] truncate">
-                {interimText ? `“${interimText}”` : t.micListening}
+              <span className="text-[12.5px] font-bold text-[#0D9488] truncate">
+                {interimText ? `“${interimText}”` : listeningLabel}
               </span>
-              <span className="text-[11px] font-bold text-[#0D9488] tabular-nums shrink-0">
+              <span className="text-[10.5px] font-extrabold text-[#0D9488] tabular-nums shrink-0">
                 {(silenceRemainingMs / 1000).toFixed(1)}s
               </span>
             </div>
@@ -181,9 +197,9 @@ export const MicDock: React.FC<MicDockProps> = ({
 
           {micState === "processing" && (
             <div className="rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] px-3 py-2 flex items-center justify-center gap-2">
-              <Loader2 className="w-3.5 h-3.5 text-[#1D4ED8] animate-spin shrink-0" />
-              <span className="text-[12.5px] font-semibold text-[#1D4ED8] truncate">
-                {t.statusCalculatingCopy}
+              <Loader2 className="w-4 h-4 text-[#1D4ED8] animate-spin shrink-0" />
+              <span className="text-[12.5px] font-bold text-[#1E40AF] truncate">
+                {processingLabel}
               </span>
             </div>
           )}
@@ -197,10 +213,10 @@ export const MicDock: React.FC<MicDockProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <Volume2 className="w-4 h-4 text-[#16A34A] animate-pulse shrink-0" />
                 <span className="text-[12.5px] font-semibold text-[#15803D] truncate">
-                  {lastSpokenText || t.micSpeaking}
+                  {lastSpokenText || speakingLabel}
                 </span>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-white border border-[#BBF7D0] text-[#15803D] text-[10.5px] font-bold shrink-0">
+              <span className="px-2 py-0.5 rounded-full bg-white border border-[#BBF7D0] text-[#15803D] text-[10px] font-bold shrink-0">
                 {t.micStopHint}
               </span>
             </button>
@@ -208,8 +224,8 @@ export const MicDock: React.FC<MicDockProps> = ({
         </div>
       )}
 
-      {/* Centered Thumb-Zone Mic Orb + Quiet Keyboard & Replay Controls */}
-      <div className="px-6 pt-2 pb-2 grid grid-cols-[1fr_auto_1fr] items-center">
+      {/* Tier 1: Mic Dock (72px Orb + Left Keyboard + Right Replay/Mute + Quiet Plain-Text Caption) */}
+      <div className="px-5 pt-2 pb-2 grid grid-cols-[1fr_auto_1fr] items-center">
         <div className="flex flex-col items-start">
           <button
             type="button"
@@ -224,12 +240,19 @@ export const MicDock: React.FC<MicDockProps> = ({
           >
             <Keyboard className="w-4 h-4" />
           </button>
+          <span className="text-[10px] font-medium text-[#64748B] mt-1 pl-2">{t.micTypeShort}</span>
         </div>
 
         <div className="flex flex-col items-center">
           <div className="relative w-[84px] h-[84px] flex items-center justify-center">
             {micState === "idle" && (
-              <span className="absolute inset-0 rounded-full bg-[#1D4ED8]/12 animate-idleBreath pointer-events-none" />
+              <>
+                <span className="absolute inset-0 rounded-full bg-[#1D4ED8]/14 animate-idleBreath pointer-events-none" />
+                <span
+                  className="absolute inset-1.5 rounded-full bg-[#1D4ED8]/10 animate-idleBreath pointer-events-none"
+                  style={{ animationDelay: "0.45s" }}
+                />
+              </>
             )}
             {micState === "listening" && (
               <>
@@ -262,7 +285,7 @@ export const MicDock: React.FC<MicDockProps> = ({
               onPointerCancel={handlePointerUpOrCancel}
               onClick={handleClickMic}
               aria-label={stateLabel}
-              className={`relative z-10 w-[72px] h-[72px] rounded-full flex items-center justify-center border-2 border-white transition-transform duration-150 active:scale-95 select-none ${
+              className={`relative z-10 w-[72px] h-[72px] rounded-full flex items-center justify-center border-2 border-white transition-all duration-150 active:scale-95 select-none ${
                 micState === "listening"
                   ? "bg-[#0D9488] text-white scale-105"
                   : micState === "processing"
@@ -286,13 +309,10 @@ export const MicDock: React.FC<MicDockProps> = ({
               {micState === "speaking" && <Volume2 className="w-7 h-7 animate-pulse" />}
             </button>
           </div>
+          {/* Quiet Plain-Text Caption (NEVER a fake pill button) */}
           <span
-            className={`text-[12px] font-semibold mt-0.5 whitespace-nowrap ${
-              micState === "listening"
-                ? "text-[#0D9488]"
-                : micState === "processing"
-                ? "text-[#1D4ED8]"
-                : "text-[#64748B]"
+            className={`text-[11.5px] font-medium mt-0.5 whitespace-nowrap ${
+              micState === "listening" ? "text-[#0D9488] font-semibold" : "text-[#64748B]"
             }`}
           >
             {micState === "idle"
@@ -321,10 +341,13 @@ export const MicDock: React.FC<MicDockProps> = ({
           >
             {audioMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
+          <span className="text-[10px] font-medium text-[#64748B] mt-1 pr-1">
+            {audioMuted ? t.mutedAudioShort : t.replayAudioShort}
+          </span>
         </div>
       </div>
 
-      {/* Locked 3-Tab Bottom Navigation (1-Word Localized Labels) */}
+      {/* Tier 2: Slim Unobstructed 54px 3-Tab Bar */}
       <nav
         aria-label="Primary Tabs"
         className="bg-white border-t border-[#E2E8F0] h-[54px] px-2 grid grid-cols-3 items-stretch"
@@ -362,7 +385,7 @@ export const MicDock: React.FC<MicDockProps> = ({
               className={`w-5 h-5 ${activeTab === "dues" ? "text-[#1D4ED8]" : "text-[#64748B]"}`}
             />
             {pendingDuesCount > 0 && (
-              <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#D97706] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+              <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#1D4ED8] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                 {pendingDuesCount}
               </span>
             )}

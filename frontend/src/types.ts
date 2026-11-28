@@ -14,10 +14,16 @@ export type TabId = "log" | "dues" | "bank";
 
 export type MicState = "idle" | "listening" | "processing" | "speaking";
 
+export type VoiceGender = "female" | "male";
+
+export type VoiceSpeed = "slow" | "normal" | "fast";
+
 export interface WorkerProfile {
   name: string;
   trade: string;
   upiId: string;
+  voiceGender?: VoiceGender;
+  voiceSpeed?: VoiceSpeed;
 }
 
 export interface WorkCard {

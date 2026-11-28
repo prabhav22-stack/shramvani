@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Info, RotateCcw } from "lucide-react";
+import { CheckCircle2, Info, RotateCcw, Volume2, X } from "lucide-react";
 import { api } from "./api";
 import { BankTab } from "./components/BankTab";
 import { DemoDrawer, DemoScenario } from "./components/DemoDrawer";
@@ -8,6 +8,7 @@ import { LanguageScreen } from "./components/LanguageScreen";
 import { LogTab } from "./components/LogTab";
 import { MicDock } from "./components/MicDock";
 import { TopBar } from "./components/TopBar";
+import { WelcomeScreen } from "./components/WelcomeScreen";
 import { useVoice } from "./hooks/useVoice";
 import { TRANSLATIONS } from "./i18n/translations";
 import {
@@ -20,7 +21,9 @@ import {
   MicState,
   OfflineQueuedTranscript,
   TabId,
+  VoiceGender,
   VoiceParseResponse,
+  VoiceSpeed,
   WorkCard,
   WorkCardCreate,
   WorkerProfile,
@@ -32,6 +35,8 @@ const LS_LANGUAGE_KEY = "shramvani_language";
 const LS_OFFLINE_QUEUE_KEY = "shramvani_offline_queue";
 const LS_PROFILE_KEY = "shramvani_worker_profile";
 const LS_MUTED_KEY = "shramvani_audio_muted";
+const LS_LARGE_TEXT_KEY = "shramvani_large_text";
+const SS_WELCOMED_KEY = "shramvani_session_welcomed";
 
 const SPOKEN_CONFIRM_WORDS = [
   "haan",
@@ -64,13 +69,26 @@ const SPOKEN_CONFIRM_WORDS = [
 
 const SPOKEN_CANCEL_WORDS = ["nahi", "galat", "cancel", "no", "नहीं", "गलत", "रद्द", "mat karo"];
 
+function adaptHindiGender(text: string, gender: VoiceGender): string {
+  if (gender !== "male") return text;
+  return text
+    .replace(/संभाल लूँगी/g, "संभाल लूँगा")
+    .replace(/सुन रही हूँ/g, "सुन रहा हूँ")
+    .replace(/जोड़ रही हूँ/g, "जोड़ रहा हूँ")
+    .replace(/बोल रही हूँ/g, "बोल रहा हूँ");
+}
+
 export default function App() {
   const [savedLang, setSavedLang] = useState<LanguageCode | null>(() => {
     const raw = localStorage.getItem(LS_LANGUAGE_KEY);
     return (raw as LanguageCode) || null;
   });
-  // Screen 1 loads cleanly first with zero auto GPS popup & immediate 1-tap or voice entry
-  const [showLanguageScreen, setShowLanguageScreen] = useState<boolean>(true);
+
+  // Always greet user warmly on fresh website open via sessionStorage
+  const [showWelcomeScreen, setShowWelcomeScreen] = useState<boolean>(
+    () => sessionStorage.getItem(SS_WELCOMED_KEY) !== "1"
+  );
+  const [showLanguageScreen, setShowLanguageScreen] = useState<boolean>(false);
 
   const activeLanguage: LanguageCode = savedLang || "hinglish";
   const t = TRANSLATIONS[activeLanguage];
@@ -78,22 +96,44 @@ export default function App() {
   const [workerProfile, setWorkerProfile] = useState<WorkerProfile>(() => {
     try {
       const raw = localStorage.getItem(LS_PROFILE_KEY);
-      if (raw) return JSON.parse(raw) as WorkerProfile;
+      if (raw) {
+        const parsed = JSON.parse(raw) as WorkerProfile;
+        return {
+          name: parsed.name || "",
+          trade: parsed.trade || "Karigar",
+          upiId: parsed.upiId || "rajesh@upi",
+          voiceGender: parsed.voiceGender === "male" ? "male" : "female",
+          voiceSpeed:
+            parsed.voiceSpeed === "slow" || parsed.voiceSpeed === "fast"
+              ? parsed.voiceSpeed
+              : "normal",
+        };
+      }
     } catch {
       // ignore
     }
-    return { name: "", trade: "Karigar", upiId: "rajesh@upi" };
+    return {
+      name: "",
+      trade: "Karigar",
+      upiId: "rajesh@upi",
+      voiceGender: "female",
+      voiceSpeed: "normal",
+    };
   });
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileDraft, setProfileDraft] = useState<WorkerProfile>(workerProfile);
 
   const [audioMuted, setAudioMuted] = useState<boolean>(() => {
     return localStorage.getItem(LS_MUTED_KEY) === "true";
+  });
+  const [largeText, setLargeText] = useState<boolean>(() => {
+    return localStorage.getItem(LS_LARGE_TEXT_KEY) === "true";
   });
 
   const [activeTab, setActiveTab] = useState<TabId>("log");
   const [isOffline, setIsOffline] = useState(false);
   const [snapshotHighlight, setSnapshotHighlight] = useState(false);
   const [openTypeBarSignal, setOpenTypeBarSignal] = useState(0);
-  const consecutiveSpeechFailsRef = useRef<number>(0);
 
   const triggerSnapshotHighlight = useCallback(() => {
     setSnapshotHighlight(true);
@@ -116,13 +156,6 @@ export default function App() {
   const [bankAlerts, setBankAlerts] = useState<BankAlert[]>([]);
 
   const [pendingParse, setPendingParse] = useState<VoiceParseResponse | null>(null);
-  const pendingParseRef = useRef<VoiceParseResponse | null>(null);
-  useEffect(() => {
-    pendingParseRef.current = pendingParse;
-  }, [pendingParse]);
-
-  const [isAutoConfirmListening, setIsAutoConfirmListening] = useState(false);
-  const autoConfirmActiveRef = useRef<boolean>(false);
   const [focusRepairSignal, setFocusRepairSignal] = useState(0);
   const [simulatedListening, setSimulatedListening] = useState(false);
   const [simulatedText, setSimulatedText] = useState("");
@@ -167,11 +200,12 @@ export default function App() {
       setDues(d);
       setBankAlerts(ba);
       if (prof && !localStorage.getItem(LS_PROFILE_KEY)) {
-        setWorkerProfile({
+        setWorkerProfile((prev) => ({
+          ...prev,
           name: prof.name || "",
           trade: prof.trade || "Karigar",
           upiId: prof.upi_id || "rajesh@upi",
-        });
+        }));
       }
     } catch (err) {
       console.error("Failed to load ShramVani data:", err);
@@ -186,12 +220,20 @@ export default function App() {
     localStorage.setItem(LS_OFFLINE_QUEUE_KEY, JSON.stringify(offlineQueue));
   }, [offlineQueue]);
 
+  const activeGender: VoiceGender = workerProfile.voiceGender || "female";
+  const activeSpeed: VoiceSpeed = workerProfile.voiceSpeed || "normal";
+
   const handleSaveWorkerProfile = useCallback(
     async (profile: WorkerProfile) => {
       const cleaned: WorkerProfile = {
         name: profile.name.trim(),
         trade: profile.trade.trim() || "Karigar",
         upiId: profile.upiId.trim() || "rajesh@upi",
+        voiceGender: profile.voiceGender === "male" ? "male" : "female",
+        voiceSpeed:
+          profile.voiceSpeed === "slow" || profile.voiceSpeed === "fast"
+            ? profile.voiceSpeed
+            : "normal",
       };
       setWorkerProfile(cleaned);
       localStorage.setItem(LS_PROFILE_KEY, JSON.stringify(cleaned));
@@ -208,6 +250,12 @@ export default function App() {
     },
     [audioMuted]
   );
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await handleSaveWorkerProfile(profileDraft);
+    setProfileModalOpen(false);
+  };
 
   const handleUndoToast = async () => {
     if (!toast?.undoData) return;
@@ -231,9 +279,9 @@ export default function App() {
     [audioMuted, refreshData, showToast, t.entrySavedMsg, triggerSnapshotHighlight]
   );
 
-  const processTranscriptRef = useRef<
-    (text: string, overrideTab?: TabId, fromAutoConfirm?: boolean) => Promise<void>
-  >(async () => {});
+  const processTranscriptRef = useRef<(text: string, overrideTab?: TabId) => Promise<void>>(
+    async () => {}
+  );
 
   const {
     isListening,
@@ -242,7 +290,6 @@ export default function App() {
     lastSpokenText,
     voiceSource,
     silenceRemainingMs,
-    isSttSupported,
     startListening,
     stopListening,
     abortListening,
@@ -252,49 +299,30 @@ export default function App() {
     replayLast,
   } = useVoice({
     language: activeLanguage,
+    voiceGender: activeGender,
+    voiceSpeed: activeSpeed,
     silenceTimeoutMs: 3000,
     muted: audioMuted,
     offline: isOffline,
     onTranscriptFinal: (transcript) => {
-      const wasAutoConfirm = autoConfirmActiveRef.current;
-      autoConfirmActiveRef.current = false;
-      setIsAutoConfirmListening(false);
-      if (wasAutoConfirm && !transcript.trim()) {
-        return;
-      }
-      if (!transcript.trim()) {
-        consecutiveSpeechFailsRef.current += 1;
-        if (consecutiveSpeechFailsRef.current >= 2) {
-          setOpenTypeBarSignal((s) => s + 1);
-        }
-      } else {
-        consecutiveSpeechFailsRef.current = 0;
-      }
-      processTranscriptRef.current(transcript, undefined, wasAutoConfirm);
+      processTranscriptRef.current(transcript, undefined);
     },
     onSpeechError: (msg) => {
-      autoConfirmActiveRef.current = false;
-      setIsAutoConfirmListening(false);
       if (msg === "__MIC_UNSUPPORTED__") {
         setOpenTypeBarSignal((s) => s + 1);
         showToast(t.micUnsupportedMsg, "info");
       } else {
-        consecutiveSpeechFailsRef.current += 1;
-        if (consecutiveSpeechFailsRef.current >= 2) {
-          setOpenTypeBarSignal((s) => s + 1);
-        }
         showToast(msg, "info");
       }
     },
   });
 
-  const cancelAutoConfirm = useCallback(() => {
-    if (autoConfirmActiveRef.current) {
-      autoConfirmActiveRef.current = false;
-      setIsAutoConfirmListening(false);
-      abortListening();
-    }
-  }, [abortListening]);
+  const speakWithGender = useCallback(
+    (text: string, overrideLang?: LanguageCode, opts?: { urgent?: boolean }) => {
+      speak(adaptHindiGender(text, activeGender), overrideLang, opts);
+    },
+    [activeGender, speak]
+  );
 
   const handleToggleMute = useCallback(() => {
     setAudioMuted((prev) => {
@@ -305,22 +333,29 @@ export default function App() {
     });
   }, [stopSpeaking]);
 
+  const handleToggleLargeText = useCallback(() => {
+    setLargeText((prev) => {
+      const next = !prev;
+      localStorage.setItem(LS_LARGE_TEXT_KEY, String(next));
+      return next;
+    });
+  }, []);
+
   const processTranscript = useCallback(
-    async (transcript: string, overrideTab?: TabId, fromAutoConfirm = false) => {
+    async (transcript: string, overrideTab?: TabId) => {
       const clean = transcript.trim();
       const lower = clean.toLowerCase();
       const targetTab = overrideTab || activeTab;
 
+      // Explicit user-triggered spoken confirmation or rejection
       if (pendingParse && pendingParse.status === "parsed" && clean) {
         const isConfirm = SPOKEN_CONFIRM_WORDS.some(
           (w) => lower === w || lower.startsWith(w + " ") || clean === w
         );
         if (isConfirm) {
           await handleConfirmLedger(pendingParse.items, pendingParse.work_card_draft);
-          speak(
-            activeLanguage === "en"
-              ? "Saved to your ledger!"
-              : "जी, हिसाब पक्का सेव हो गया।"
+          speakWithGender(
+            activeLanguage === "en" ? "Saved to your ledger!" : "जी, हिसाब पक्का सेव हो गया।"
           );
           return;
         }
@@ -328,24 +363,15 @@ export default function App() {
           (w) => lower === w || lower.startsWith(w + " ") || clean === w
         );
         if (isCancel) {
-          if (fromAutoConfirm) {
-            setFocusRepairSignal((s) => s + 1);
-            speak(
-              activeLanguage === "en"
-                ? "Okay, you can edit the amount below."
-                : "ठीक है जी, नीचे सही राशि लिख दीजिए।"
-            );
-          } else {
-            setPendingParse(null);
-            speak(activeLanguage === "en" ? "Okay, cancelled." : "ठीक है जी, रद्द कर दिया।");
-          }
+          setPendingParse(null);
+          speakWithGender(activeLanguage === "en" ? "Okay, cancelled." : "ठीक है जी, रद्द कर दिया।");
           return;
         }
       }
 
       if (isOffline) {
         if (!clean) {
-          speak(t.noiseRetryPrompt);
+          speakWithGender(t.noiseRetryPrompt);
           return;
         }
         const entry: OfflineQueuedTranscript = {
@@ -361,7 +387,7 @@ export default function App() {
         };
         setOfflineQueue((prev) => [entry, ...prev]);
         setActiveTab("log");
-        speak(
+        speakWithGender(
           activeLanguage === "en"
             ? "Saved offline. Will sync automatically when back online."
             : "जी, ऑफलाइन कतार में सेव हो गया। इंटरनेट आते ही सिंक हो जाएगा।"
@@ -375,35 +401,19 @@ export default function App() {
           transcript: clean,
           language: activeLanguage,
           active_tab: targetTab,
+          voice_gender: activeGender,
         });
 
         if (res.status === "settlement" && res.settlement_summary) {
           setPendingParse(null);
           setActiveTab("dues");
           setActiveSettlementCardId(res.settlement_summary.card_id);
-          speak(res.speech_text || res.readback_text);
+          speakWithGender(res.speech_text || res.readback_text);
         } else {
           setActiveTab("log");
           setPendingParse(res);
-          const textToSpeak = res.speech_text || res.readback_text;
-          if (res.status === "parsed") {
-            speak(textToSpeak, activeLanguage, {
-              onDone: () => {
-                if (
-                  isSttSupported &&
-                  !audioMuted &&
-                  pendingParseRef.current &&
-                  pendingParseRef.current.status === "parsed"
-                ) {
-                  autoConfirmActiveRef.current = true;
-                  setIsAutoConfirmListening(true);
-                  startListening(4000);
-                }
-              },
-            });
-          } else {
-            speak(textToSpeak);
-          }
+          // ZERO Auto-Listen after TTS finishes!
+          speakWithGender(res.speech_text || res.readback_text);
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Could not process voice input", "info");
@@ -412,16 +422,14 @@ export default function App() {
       }
     },
     [
+      activeGender,
       activeLanguage,
       activeTab,
-      audioMuted,
       handleConfirmLedger,
       isOffline,
-      isSttSupported,
       pendingParse,
       showToast,
-      speak,
-      startListening,
+      speakWithGender,
       t.noiseRetryPrompt,
     ]
   );
@@ -446,14 +454,15 @@ export default function App() {
         transcript: nextItem.transcript,
         language: nextItem.language,
         active_tab: nextItem.activeTab,
+        voice_gender: activeGender,
       });
       setActiveTab("log");
       setPendingParse(res);
-      speak(res.speech_text || res.readback_text);
+      speakWithGender(res.speech_text || res.readback_text);
     } finally {
       setIsProcessing(false);
     }
-  }, [offlineQueue, showToast, speak]);
+  }, [activeGender, offlineQueue, showToast, speakWithGender]);
 
   const handleToggleOffline = () => {
     const nextOffline = !isOffline;
@@ -465,24 +474,28 @@ export default function App() {
     }
   };
 
-  const handleSelectLanguage = (code: LanguageCode, speakWelcome = true) => {
+  const handleWelcomeGetStarted = () => {
     unlockAudio();
-    localStorage.setItem(LS_LANGUAGE_KEY, code);
-    setSavedLang(code);
-    setShowLanguageScreen(false);
-    if (speakWelcome) {
-      speak(TRANSLATIONS[code].welcomeGreeting, code);
+    sessionStorage.setItem(SS_WELCOMED_KEY, "1");
+    setShowWelcomeScreen(false);
+    if (!savedLang) {
+      setShowLanguageScreen(true);
+    } else {
+      setShowLanguageScreen(false);
+      speakWithGender(TRANSLATIONS[savedLang].welcomeGreeting, savedLang);
     }
   };
 
-  const handleSpeakTabHelp = () => {
-    const msg =
-      activeTab === "dues"
-        ? t.tabHelpDues
-        : activeTab === "bank"
-        ? t.tabHelpBank
-        : t.tabHelpHome;
-    speak(msg);
+  const handleSelectLanguage = (code: LanguageCode, speakWelcome = true) => {
+    unlockAudio();
+    sessionStorage.setItem(SS_WELCOMED_KEY, "1");
+    localStorage.setItem(LS_LANGUAGE_KEY, code);
+    setSavedLang(code);
+    setShowLanguageScreen(false);
+    setShowWelcomeScreen(false);
+    if (speakWelcome) {
+      speakWithGender(TRANSLATIONS[code].welcomeGreeting, code);
+    }
   };
 
   const handleDeleteLedgerEntry = async (entryId: number) => {
@@ -492,11 +505,17 @@ export default function App() {
     showToast(t.entryDeletedMsg, "info");
   };
 
+  const handleQuickLogDay = (card: WorkCard) => {
+    const command = `${card.client_name} ke yahan aaj full day kaam`;
+    processTranscript(command, "log");
+  };
+
   const handleAnalyzeBankSms = async (smsText: string, question?: string) => {
     const alert = await api.analyzeBankSms({
       sms_text: smsText,
       question,
       language: activeLanguage,
+      voice_gender: activeGender,
     });
     if (alert.category !== "not_bank") {
       await refreshData();
@@ -505,10 +524,10 @@ export default function App() {
     if (alert.is_scam) {
       playScamAlert(audioMuted);
       window.setTimeout(() => {
-        speak(toSpeak, activeLanguage, { urgent: true });
+        speakWithGender(toSpeak, activeLanguage, { urgent: true });
       }, 280);
     } else {
-      speak(toSpeak);
+      speakWithGender(toSpeak);
     }
     return alert;
   };
@@ -522,6 +541,7 @@ export default function App() {
     const alert = await api.analyzeBankImage({
       ...payload,
       language: activeLanguage,
+      voice_gender: activeGender,
     });
     if (alert.category !== "not_bank") {
       await refreshData();
@@ -530,10 +550,10 @@ export default function App() {
     if (alert.is_scam) {
       playScamAlert(audioMuted);
       window.setTimeout(() => {
-        speak(toSpeak, activeLanguage, { urgent: true });
+        speakWithGender(toSpeak, activeLanguage, { urgent: true });
       }, 280);
     } else {
-      speak(toSpeak);
+      speakWithGender(toSpeak);
     }
     return alert;
   };
@@ -554,28 +574,8 @@ export default function App() {
     await refreshData();
     playSuccess(audioMuted);
     triggerSnapshotHighlight();
-    speak(`${clientName}: ₹${Math.round(amount)} ${t.badgePaid}`);
+    speakWithGender(`${clientName}: ₹${Math.round(amount)} ${t.badgePaid}`);
     showToast(`${clientName}: ${t.badgePaid}`, "success");
-  };
-
-  const handleSimulateDemoScenario = async (payload: string, targetTab: TabId = "log") => {
-    cancelAutoConfirm();
-    if (isOffline) setIsOffline(false);
-    setActiveTab(targetTab);
-    setPendingParse(null);
-
-    const words = payload.split(/\s+/);
-    setSimulatedListening(true);
-    setSimulatedText("");
-    const stepCount = Math.min(4, Math.max(2, Math.ceil(words.length / 3)));
-    for (let s = 1; s <= stepCount; s++) {
-      const end = Math.round((words.length * s) / stepCount);
-      setSimulatedText(words.slice(0, end).join(" "));
-      await new Promise((r) => window.setTimeout(r, 100));
-    }
-    setSimulatedListening(false);
-    setSimulatedText("");
-    await processTranscript(payload, targetTab);
   };
 
   const handleRunDemoScenario = async (scenario: DemoScenario) => {
@@ -593,7 +593,19 @@ export default function App() {
       return;
     }
 
-    await handleSimulateDemoScenario(scenario.payload, scenario.targetTab);
+    setActiveTab(scenario.targetTab);
+    const words = scenario.payload.split(/\s+/);
+    setSimulatedListening(true);
+    setSimulatedText("");
+    const stepCount = Math.min(4, Math.max(2, Math.ceil(words.length / 3)));
+    for (let s = 1; s <= stepCount; s++) {
+      const end = Math.round((words.length * s) / stepCount);
+      setSimulatedText(words.slice(0, end).join(" "));
+      await new Promise((r) => window.setTimeout(r, 95));
+    }
+    setSimulatedListening(false);
+    setSimulatedText("");
+    await processTranscript(scenario.payload, scenario.targetTab);
   };
 
   const handleResetDemo = async () => {
@@ -612,18 +624,17 @@ export default function App() {
   };
 
   const handleSelectQueryCandidate = (cardId: number, clientName: string, amount: number) => {
-    cancelAutoConfirm();
     const amtRounded = Math.round(amount);
     const summaryText =
       activeLanguage === "en"
         ? `${clientName} has ₹${amtRounded} pending.`
         : activeLanguage === "hi"
-        ? `${clientName} का कुल ₹${amtRounded} बाकी है।`
+        ? `${clientName} के कुल ₹${amtRounded} बाकी हैं।`
         : `${clientName} ka kul ₹${amtRounded} baaki hai.`;
     const spText =
       activeLanguage === "en"
         ? `${clientName} has a pending balance of ₹${amtRounded}.`
-        : `${clientName} का कुल ₹${amtRounded} बाकी है।`;
+        : `${clientName} के कुल ₹${amtRounded} बाकी हैं।`;
 
     setPendingParse({
       status: "query",
@@ -645,7 +656,22 @@ export default function App() {
       settlement_summary: null,
       engine: health?.engine || "local",
     });
-    speak(spText);
+    speakWithGender(spText);
+  };
+
+  const handleTestDraftVoice = () => {
+    const draftGender: VoiceGender = profileDraft.voiceGender === "male" ? "male" : "female";
+    const draftSpeed: VoiceSpeed = profileDraft.voiceSpeed || "normal";
+    const sample =
+      activeLanguage === "en"
+        ? "Namaste! I am your ShramVani voice companion. Your accounts are safe with me."
+        : draftGender === "male"
+        ? "नमस्ते जी! मैं मधुर बोल रहा हूँ। आपका सारा काम और हिसाब मैं संभाल लूँगा।"
+        : "नमस्ते जी! मैं स्वरा बोल रही हूँ। आपका सारा काम और हिसाब मैं संभाल लूँगी।";
+    // Save temporarily & play immediately using selected persona/speed
+    handleSaveWorkerProfile(profileDraft);
+    const prevSpeak = adaptHindiGender(sample, draftGender);
+    speak(prevSpeak, activeLanguage, { urgent: draftSpeed === "fast" ? false : false });
   };
 
   const micState: MicState =
@@ -658,12 +684,12 @@ export default function App() {
       : "idle";
 
   const handleMicTap = () => {
-    cancelAutoConfirm();
     if (micState === "listening") {
       stopListening();
     } else if (micState === "speaking") {
       stopSpeaking();
     } else if (micState === "idle") {
+      // Explicit user tap only
       startListening();
     }
   };
@@ -677,8 +703,23 @@ export default function App() {
 
   return (
     <div className="min-h-dvh w-full bg-[#E2E8F0] flex justify-center md:items-center md:py-4">
-      <div className="w-full max-w-[408px] h-dvh md:h-[780px] md:max-h-[calc(100dvh-32px)] md:rounded-[36px] bg-[#F8FAFC] md:border-[6px] md:border-[#0F172A] relative flex flex-col overflow-hidden print-reset-frame">
-        {showLanguageScreen ? (
+      <div
+        className={`w-full max-w-[408px] h-dvh md:h-[780px] md:max-h-[calc(100dvh-32px)] md:rounded-[36px] bg-[#F8FAFC] md:border-[6px] md:border-[#0F172A] relative flex flex-col overflow-hidden print-reset-frame ${
+          largeText ? "text-[112%]" : ""
+        }`}
+      >
+        {showWelcomeScreen ? (
+          <WelcomeScreen
+            language={activeLanguage}
+            hasSavedLanguage={Boolean(savedLang)}
+            onGetStarted={handleWelcomeGetStarted}
+            onChangeLanguage={() => {
+              sessionStorage.setItem(SS_WELCOMED_KEY, "1");
+              setShowWelcomeScreen(false);
+              setShowLanguageScreen(true);
+            }}
+          />
+        ) : showLanguageScreen ? (
           <LanguageScreen
             currentLanguage={savedLang}
             offline={isOffline}
@@ -688,16 +729,23 @@ export default function App() {
           <>
             <TopBar
               language={activeLanguage}
+              workerName={workerProfile.name}
               isOffline={isOffline}
               offlineCount={offlineQueue.length}
+              largeText={largeText}
+              onOpenProfileModal={() => {
+                setProfileDraft(workerProfile);
+                setProfileModalOpen(true);
+              }}
               onOpenLanguagePicker={() => setShowLanguageScreen(true)}
-              onOpenDemo={() => setDemoOpen(true)}
-              onSpeakTabHelp={handleSpeakTabHelp}
               onToggleOffline={handleToggleOffline}
+              onToggleLargeText={handleToggleLargeText}
+              onOpenDemo={() => setDemoOpen(true)}
             />
 
+            {/* Top Emerald Undo Toast Banner */}
             {toast && (
-              <div className="absolute top-14 left-4 right-4 z-40 no-print">
+              <div className="absolute top-14 left-3.5 right-3.5 z-40 no-print">
                 <div
                   className={`px-3.5 py-2.5 rounded-2xl flex items-center gap-2.5 animate-slideUp border ${
                     toast.kind === "success"
@@ -714,12 +762,17 @@ export default function App() {
                   </div>
                   <div className="min-w-0 flex-1 leading-tight">
                     <div className="text-[13px] font-bold truncate">{toast.text}</div>
+                    {toast.kind === "success" && (
+                      <div className="text-[11px] opacity-90 truncate mt-0.5">
+                        {t.snapshotUpdatedSub}
+                      </div>
+                    )}
                   </div>
                   {toast.undoData && (
                     <button
                       type="button"
                       onClick={handleUndoToast}
-                      className="px-2.5 py-1 rounded-full bg-white text-[#0F172A] text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                      className="px-2.5 py-1 rounded-full bg-white text-[#0F172A] text-[10.5px] font-extrabold inline-flex items-center gap-1 shrink-0"
                     >
                       <RotateCcw className="w-2.5 h-2.5" />
                       <span>{t.undoBtn}</span>
@@ -729,10 +782,11 @@ export default function App() {
               </div>
             )}
 
-            <main className="flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-5 space-y-4 relative z-10">
+            <main className="flex-1 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-4 space-y-4 relative z-10">
               {activeTab === "log" && (
                 <LogTab
                   language={activeLanguage}
+                  voiceGender={activeGender}
                   workCards={workCards}
                   ledgerEntries={ledgerEntries}
                   dues={dues}
@@ -744,36 +798,26 @@ export default function App() {
                   interimText={simulatedListening ? simulatedText : interimText}
                   silenceRemainingMs={silenceRemainingMs}
                   highlightSnapshot={snapshotHighlight}
-                  isAutoConfirmListening={isAutoConfirmListening}
                   focusRepairSignal={focusRepairSignal}
+                  onQuickLogDay={handleQuickLogDay}
                   onConfirm={handleConfirmLedger}
-                  onDismissPending={() => {
-                    cancelAutoConfirm();
-                    setPendingParse(null);
-                  }}
-                  onCancelAutoConfirm={cancelAutoConfirm}
+                  onDismissPending={() => setPendingParse(null)}
                   onSelectQueryCandidate={handleSelectQueryCandidate}
                   onOpenDueClient={(cid) => {
                     setActiveTab("dues");
                     setActiveSettlementCardId(cid);
                   }}
-                  onSpeak={(txt) => speak(txt)}
+                  onSpeak={(txt) => speakWithGender(txt)}
                   onSyncOfflineQueue={flushOfflineQueue}
                   onRetrySpeak={() => {
-                    cancelAutoConfirm();
                     setPendingParse(null);
                     startListening();
                   }}
                   onStopListening={stopListening}
-                  onCancelListening={() => {
-                    cancelAutoConfirm();
-                    abortListening();
-                  }}
+                  onCancelListening={abortListening}
+                  onRunPromptText={(txt) => processTranscript(txt, "log")}
                   onDeleteEntry={handleDeleteLedgerEntry}
-                  onNavigateTab={(tab) => {
-                    cancelAutoConfirm();
-                    setActiveTab(tab);
-                  }}
+                  onNavigateTab={setActiveTab}
                 />
               )}
 
@@ -785,8 +829,7 @@ export default function App() {
                   activeSettlementCardId={activeSettlementCardId}
                   onClearSettlementTrigger={() => setActiveSettlementCardId(null)}
                   onMarkPaid={handleMarkPaid}
-                  onSaveProfile={handleSaveWorkerProfile}
-                  onSpeak={(txt) => speak(txt)}
+                  onSpeak={(txt) => speakWithGender(txt)}
                 />
               )}
 
@@ -798,39 +841,31 @@ export default function App() {
                   onAnalyzeSms={handleAnalyzeBankSms}
                   onAnalyzeImage={handleAnalyzeBankImage}
                   onMarkPaidFromMatch={handleMarkPaidFromMatch}
-                  onSpeak={(txt, opts) => speak(txt, activeLanguage, opts)}
+                  onSpeak={(txt, opts) => speakWithGender(txt, activeLanguage, opts)}
                 />
               )}
             </main>
 
             <MicDock
               language={activeLanguage}
+              voiceGender={activeGender}
               activeTab={activeTab}
               micState={micState}
               interimText={simulatedListening ? simulatedText : interimText}
               silenceRemainingMs={silenceRemainingMs}
-              silenceTotalMs={isAutoConfirmListening ? 4000 : 3000}
+              silenceTotalMs={3000}
               lastSpokenText={lastSpokenText}
               audioMuted={audioMuted}
               pendingDuesCount={pendingDuesCount}
               hasScamAlert={hasScamAlert}
               openTypeBarSignal={openTypeBarSignal}
-              onSelectTab={(tab) => {
-                cancelAutoConfirm();
-                setActiveTab(tab);
-              }}
+              onSelectTab={setActiveTab}
               onMicTap={handleMicTap}
-              onMicStartHold={() => {
-                cancelAutoConfirm();
-                startListening();
-              }}
+              onMicStartHold={() => startListening()}
               onMicReleaseHold={stopListening}
               onReplayLast={replayLast}
               onToggleMute={handleToggleMute}
-              onSubmitTypedTranscript={(text) => {
-                cancelAutoConfirm();
-                processTranscript(text);
-              }}
+              onSubmitTypedTranscript={(text) => processTranscript(text)}
             />
 
             <DemoDrawer
@@ -838,13 +873,149 @@ export default function App() {
               language={activeLanguage}
               health={health}
               voiceSource={voiceSource}
-              isOffline={isOffline}
               resetting={resetting}
               onClose={() => setDemoOpen(false)}
-              onToggleOffline={handleToggleOffline}
               onRunScenario={handleRunDemoScenario}
               onResetDemo={handleResetDemo}
             />
+
+            {/* Profile & Voice Settings Modal (Persona Swara/Madhur, Speed Slow/Normal/Fast, Test Voice) */}
+            {profileModalOpen && (
+              <div className="absolute inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-[2px] flex items-center justify-center p-4 no-print">
+                <form
+                  onSubmit={handleSaveProfile}
+                  className="w-full bg-[#F8FAFC] rounded-[24px] border border-[#E2E8F0] overflow-hidden animate-slideUp"
+                >
+                  <div className="bg-white text-[#0F172A] px-4 py-3 flex items-center justify-between border-b border-[#E2E8F0]">
+                    <span className="font-extrabold text-sm">{t.profileTitle}</span>
+                    <button
+                      type="button"
+                      onClick={() => setProfileModalOpen(false)}
+                      className="p-1.5 rounded-full bg-[#F1F5F9] text-[#475569]"
+                      aria-label={t.cancel}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="p-4 space-y-3 text-xs max-h-[75dvh] overflow-y-auto">
+                    {/* Voice Persona Selector */}
+                    <div className="rounded-2xl bg-white border border-[#E2E8F0] p-3 space-y-2.5">
+                      <div className="font-bold text-[#0F172A]">आवाज़ चुनें / Voice Persona</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setProfileDraft({ ...profileDraft, voiceGender: "female" })
+                          }
+                          className={`h-10 px-2.5 rounded-xl border text-xs font-bold transition-colors ${
+                            (profileDraft.voiceGender || "female") === "female"
+                              ? "bg-[#EFF6FF] border-[#1D4ED8] text-[#1D4ED8]"
+                              : "bg-[#F8FAFC] border-[#E2E8F0] text-[#475569]"
+                          }`}
+                        >
+                          स्वरा (महिला) 👩
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setProfileDraft({ ...profileDraft, voiceGender: "male" })}
+                          className={`h-10 px-2.5 rounded-xl border text-xs font-bold transition-colors ${
+                            profileDraft.voiceGender === "male"
+                              ? "bg-[#EFF6FF] border-[#1D4ED8] text-[#1D4ED8]"
+                              : "bg-[#F8FAFC] border-[#E2E8F0] text-[#475569]"
+                          }`}
+                        >
+                          मधुर (पुरुष) 👨
+                        </button>
+                      </div>
+
+                      {/* Speaking Speed */}
+                      <div className="font-bold text-[#0F172A] pt-1">
+                        बोलने की गति / Speaking Speed
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: "slow", label: "धीमा / Slow" },
+                            { id: "normal", label: "सामान्य / Normal" },
+                            { id: "fast", label: "तेज़ / Fast" },
+                          ] as const
+                        ).map((sp) => (
+                          <button
+                            key={sp.id}
+                            type="button"
+                            onClick={() => setProfileDraft({ ...profileDraft, voiceSpeed: sp.id })}
+                            className={`h-9 rounded-xl border text-[11px] font-bold transition-colors ${
+                              (profileDraft.voiceSpeed || "normal") === sp.id
+                                ? "bg-[#0D9488] border-[#0D9488] text-white"
+                                : "bg-[#F8FAFC] border-[#E2E8F0] text-[#475569]"
+                            }`}
+                          >
+                            {sp.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleTestDraftVoice}
+                        className="w-full h-9 rounded-xl bg-[#F0FDFA] hover:bg-[#CCFBF1] border border-[#99F6E4] text-[#0D9488] font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>🔊 आवाज़ सुनकर देखें / Test Voice</span>
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-[#475569] mb-1">
+                        {t.profileNameLabel}
+                      </label>
+                      <input
+                        type="text"
+                        value={profileDraft.name}
+                        onChange={(e) => setProfileDraft({ ...profileDraft, name: e.target.value })}
+                        placeholder="e.g. Rajesh Mistri"
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-[#475569] mb-1">
+                        {t.profileTradeLabel}
+                      </label>
+                      <input
+                        type="text"
+                        value={profileDraft.trade}
+                        onChange={(e) =>
+                          setProfileDraft({ ...profileDraft, trade: e.target.value })
+                        }
+                        placeholder="e.g. Electrician / Plumber"
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-[#475569] mb-1">
+                        {t.profileUpiLabel}
+                      </label>
+                      <input
+                        type="text"
+                        value={profileDraft.upiId}
+                        onChange={(e) =>
+                          setProfileDraft({ ...profileDraft, upiId: e.target.value })
+                        }
+                        placeholder="e.g. rajesh@okicici"
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full h-11 rounded-[14px] bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold text-sm"
+                    >
+                      {t.profileSaveBtn}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
           </>
         )}
       </div>

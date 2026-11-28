@@ -4,11 +4,11 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  ClipboardPaste,
   Edit3,
   ImagePlus,
   Info,
   ShieldAlert,
+  ShieldCheck,
   Volume2,
   X,
 } from "lucide-react";
@@ -65,28 +65,37 @@ export const BankTab: React.FC<BankTabProps> = ({
   const t = TRANSLATIONS[language];
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkProgress, setCheckProgress] = useState(0);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [question, setQuestion] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
-  const [showPasteSms, setShowPasteSms] = useState(false);
-  const [pastedSmsText, setPastedSmsText] = useState("");
   const [rukoModalAlert, setRukoModalAlert] = useState<BankAlert | null>(null);
   const [expandedSmsIds, setExpandedSmsIds] = useState<Record<number, boolean>>({});
   const [editingCreditAmt, setEditingCreditAmt] = useState(false);
   const [creditAmtInput, setCreditAmtInput] = useState("");
   const [alertAmtOverrides, setAlertAmtOverrides] = useState<Record<number, number>>({});
+  const [editingAlertId, setEditingAlertId] = useState<number | null>(null);
+  const [editingAlertDraft, setEditingAlertDraft] = useState("");
 
   useEffect(() => {
+    // Lazily pre-warm image reader in background when Bank tab opens
     prewarmOcrWorker().catch(() => {});
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
   const handleAnalyzeText = async (textToUse: string) => {
     const target = textToUse.trim();
     if (!target) return;
     setAnalyzing(true);
     try {
-      const alert = await onAnalyzeSms(target);
+      const alert = await onAnalyzeSms(target, question.trim() || undefined);
       if (alert.category === "not_bank") {
         setNoticeMsg(alert.plain_summary);
       } else {
@@ -95,24 +104,29 @@ export const BankTab: React.FC<BankTabProps> = ({
       if (alert.is_scam) {
         setRukoModalAlert(alert);
       }
+      setQuestion("");
     } finally {
       setAnalyzing(false);
     }
   };
 
   const processScreenshotFile = async (file: File | Blob) => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    const objUrl = URL.createObjectURL(file);
+    setPreviewUrl(objUrl);
     setNoticeMsg(null);
     setChecking(true);
     setCheckProgress(10);
 
     try {
       if (apiKeySet && onAnalyzeImage) {
-        setCheckProgress(45);
+        setCheckProgress(40);
         const imageBase64 = await blobToBase64(file);
-        setCheckProgress(80);
+        setCheckProgress(78);
         const alert = await onAnalyzeImage({
           image_base64: imageBase64,
           mime_type: file.type || "image/png",
+          question: question.trim() || undefined,
         });
         setCheckProgress(100);
         if (alert.category === "not_bank") {
@@ -121,6 +135,7 @@ export const BankTab: React.FC<BankTabProps> = ({
         if (alert.is_scam) {
           setRukoModalAlert(alert);
         }
+        setQuestion("");
         return;
       }
 
@@ -140,6 +155,7 @@ export const BankTab: React.FC<BankTabProps> = ({
     }
   };
 
+  const latestScam = alerts.find((a) => a.is_scam);
   const latestMatchedCredit = alerts.find(
     (a) =>
       a.category === "credit" &&
@@ -148,136 +164,80 @@ export const BankTab: React.FC<BankTabProps> = ({
       a.matched_pending_amount > 0
   );
 
+  const scamCount = alerts.filter((a) => a.is_scam).length;
+  const chargeCount = alerts.filter((a) => a.category === "charge").length;
+
   return (
-    <div className="space-y-4">
-      {/* 1. Primary Two-Action Calm Scam & SMS Check Card */}
-      <section className="rounded-[16px] bg-white border border-[#E2E8F0] p-4 space-y-3.5">
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) processScreenshotFile(f);
-            e.target.value = "";
-          }}
-        />
-
-        <div className="text-center space-y-1">
-          <h2 className="text-[16px] font-semibold text-[#0F172A]">{t.bankShieldHeading}</h2>
-          <p className="text-[13px] text-[#64748B]">{t.upiRuleSafe}</p>
+    <div className="space-y-3.5">
+      {/* 1. 2-Part Visual Golden UPI Rule Strip + Guardian Summary */}
+      <section className="rounded-[16px] bg-white text-[#0F172A] p-3 border border-[#E2E8F0] space-y-2">
+        <div className="grid grid-cols-2 gap-2 text-[11px] font-bold">
+          <div className="rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] px-2.5 py-2 flex items-center gap-1.5 text-[#15803D] leading-snug">
+            <span className="shrink-0">✅</span>
+            <span>{t.upiRuleSafe}</span>
+          </div>
+          <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-2.5 py-2 flex items-center gap-1.5 text-[#DC2626] leading-snug">
+            <span className="shrink-0">🚫</span>
+            <span>{t.upiRuleDanger}</span>
+          </div>
         </div>
 
-        {/* Centered Two Clear Action Buttons */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            disabled={checking || analyzing}
-            onClick={() => fileInputRef.current?.click()}
-            className="h-12 px-3 rounded-[14px] bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-slate-300 text-white font-bold text-[13px] flex items-center justify-center gap-2 transition-colors"
-          >
-            <ImagePlus className="w-4 h-4 shrink-0" />
-            <span className="truncate">{t.ocrUploadTitle}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowPasteSms((v) => !v)}
-            className={`h-12 px-3 rounded-[14px] font-bold text-[13px] border flex items-center justify-center gap-2 transition-colors ${
-              showPasteSms
-                ? "bg-[#0D9488] text-white border-[#0D9488]"
-                : "bg-[#F8FAFC] hover:bg-[#EFF6FF] text-[#0F172A] border-[#E2E8F0]"
-            }`}
-          >
-            <ClipboardPaste className="w-4 h-4 shrink-0 text-[#1D4ED8]" />
-            <span className="truncate">{t.pasteSmsBtn}</span>
-          </button>
-        </div>
-
-        {(checking || analyzing) && (
-          <div className="space-y-1.5 pt-1">
-            <div className="text-[12.5px] font-semibold text-[#1D4ED8] text-center">
-              {t.ocrScanningText} {checking ? `${checkProgress}%` : ""}
-            </div>
-            {checking && (
-              <div className="h-1.5 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
-                <div
-                  className="h-full bg-[#1D4ED8] transition-all duration-200"
-                  style={{ width: `${checkProgress}%` }}
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        {noticeMsg && (
-          <div className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] p-3 text-[12.5px] font-semibold text-[#92400E] flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
-            <span className="leading-relaxed">{noticeMsg}</span>
-          </div>
-        )}
-
-        {showPasteSms && (
-          <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 space-y-2 animate-slideUp">
-            <textarea
-              rows={3}
-              value={pastedSmsText}
-              onChange={(e) => setPastedSmsText(e.target.value)}
-              placeholder={t.pasteSmsPlaceholder}
-              className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
-            />
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowPasteSms(false)}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#64748B]"
-              >
-                {t.cancel}
-              </button>
-              <button
-                type="button"
-                disabled={analyzing || !pastedSmsText.trim()}
-                onClick={async () => {
-                  await handleAnalyzeText(pastedSmsText);
-                  setPastedSmsText("");
-                  setShowPasteSms(false);
-                }}
-                className="px-4 py-1.5 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-slate-300 text-white text-xs font-bold"
-              >
-                {t.analyzeSmsBtn}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Subtle "Try Sample Alert" Row */}
-        <div className="pt-2.5 border-t border-[#E2E8F0] space-y-2">
-          <div className="text-[11px] font-semibold text-[#64748B]">{t.trySampleAlertLabel}</div>
-          <div className="flex flex-wrap gap-1.5">
-            {SAMPLE_CHIPS.map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                disabled={analyzing}
-                onClick={() => handleAnalyzeText(chip.sms)}
-                className={`px-2.5 py-1 rounded-full text-[11.5px] font-semibold border transition-colors flex items-center gap-1 ${
-                  chip.id === "scam"
-                    ? "bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]"
-                    : chip.id === "credit"
-                    ? "bg-[#F0FDF4] border-[#BBF7D0] text-[#16A34A]"
-                    : "bg-[#FFFBEB] border-[#FDE68A] text-[#D97706]"
-                }`}
-              >
-                <span>{chip.icon}</span>
-                <span>{chip.label}</span>
-              </button>
-            ))}
-          </div>
+        <div className="flex items-center justify-between text-[11px] font-semibold text-[#475569] px-1">
+          <span className="inline-flex items-center gap-1">
+            <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A]" />
+            <span>
+              {scamCount} {t.guardianFraudsLabel}
+            </span>
+          </span>
+          <span className="text-[#CBD5E1]">·</span>
+          <span>
+            ⚠️ {chargeCount} {t.guardianChargesLabel}
+          </span>
         </div>
       </section>
 
-      {/* 2. Auto-Matched Credit Action Card */}
+      {/* 2. Red UPI Collect Scam Shield Banner */}
+      {latestScam && (
+        <div className="rounded-[16px] bg-[#DC2626] text-white p-4 border-2 border-[#FCA5A5] space-y-2.5">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <ShieldAlert className="w-6 h-6 text-[#FDE047] animate-pulse" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-extrabold text-[15px] tracking-wide leading-snug">
+                {t.scamWarningTitle}
+              </div>
+              {latestScam.amount !== null && (
+                <div className="text-[18px] font-bold text-[#FDE047] tabular-nums whitespace-nowrap mt-0.5">
+                  {formatINR(latestScam.amount)}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="bg-black/25 rounded-xl p-2.5 flex items-center gap-2 border border-white/15">
+            <span className="text-sm font-extrabold text-[#FDE047] shrink-0">✕</span>
+            <span className="text-xs font-extrabold text-white leading-snug">{t.scamPinRule}</span>
+          </div>
+
+          <p className="text-xs font-semibold text-white/95 leading-relaxed">
+            {latestScam.plain_summary}
+          </p>
+
+          <button
+            type="button"
+            onClick={() =>
+              onSpeak(latestScam.speech_text || latestScam.plain_summary, { urgent: true })
+            }
+            className="w-full h-11 px-4 rounded-[12px] bg-white hover:bg-rose-50 text-[#B91C1C] font-extrabold text-xs flex items-center justify-center gap-2 transition-colors"
+          >
+            <Volume2 className="w-4 h-4" />
+            <span>{t.replayWarning}</span>
+          </button>
+        </div>
+      )}
+
+      {/* 3. Emerald Auto-Matched Credit 1-Tap Action Card */}
       {latestMatchedCredit &&
         latestMatchedCredit.matched_card_id &&
         (() => {
@@ -289,48 +249,57 @@ export const BankTab: React.FC<BankTabProps> = ({
             : defaultAmt;
 
           return (
-            <div className="rounded-[16px] bg-[#F0FDF4] border border-[#BBF7D0] p-4 space-y-2.5 animate-slideUp">
+            <div className="rounded-[16px] bg-[#F0FDF4] border border-[#16A34A] p-3.5 space-y-2.5 animate-slideUp">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[14px] font-semibold text-[#15803D] flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4.5 h-4.5 text-[#16A34A] shrink-0" />
+                <div className="flex items-center gap-2 text-[#15803D] font-bold text-sm">
+                  <CheckCircle2 className="w-5 h-5 text-[#16A34A] shrink-0" />
                   <span>{t.autoMatchedLabel}</span>
-                </span>
-                {editingCreditAmt ? (
-                  <input
-                    type="number"
-                    autoFocus
-                    value={creditAmtInput}
-                    onChange={(e) => setCreditAmtInput(e.target.value)}
-                    onBlur={() => {
-                      const parsed = Number(creditAmtInput);
-                      if (Number.isFinite(parsed) && parsed > 0) {
-                        setAlertAmtOverrides((prev) => ({
-                          ...prev,
-                          [latestMatchedCredit.id]: parsed,
-                        }));
-                      }
-                      setEditingCreditAmt(false);
-                    }}
-                    className="w-24 text-right font-bold text-[18px] text-[#0F172A] bg-white border border-[#16A34A] rounded-lg px-2 py-0.5 tabular-nums"
-                  />
-                ) : (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[24px] font-bold text-[#16A34A] tabular-nums whitespace-nowrap">
-                      {formatINR(effectiveAmt)}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={t.editAmountBtn}
-                      onClick={() => {
-                        setCreditAmtInput(String(Math.round(defaultAmt)));
-                        setEditingCreditAmt(true);
-                      }}
-                      className="p-1.5 rounded-full bg-white border border-[#BBF7D0] text-[#15803D]"
-                    >
-                      <Edit3 className="w-3 h-3" />
-                    </button>
-                  </div>
-                )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {editingCreditAmt ? (
+                    <div className="flex items-center gap-1 bg-white border border-[#16A34A] rounded-lg px-2 py-0.5">
+                      <span className="text-xs font-bold text-[#15803D]">₹</span>
+                      <input
+                        type="number"
+                        autoFocus
+                        value={creditAmtInput}
+                        onChange={(e) => setCreditAmtInput(e.target.value)}
+                        onBlur={() => {
+                          const parsed = Number(creditAmtInput);
+                          if (Number.isFinite(parsed) && parsed > 0) {
+                            setAlertAmtOverrides((prev) => ({
+                              ...prev,
+                              [latestMatchedCredit.id]: parsed,
+                            }));
+                          }
+                          setEditingCreditAmt(false);
+                        }}
+                        className="w-16 text-right font-extrabold text-sm text-[#0F172A] bg-transparent focus:outline-none tabular-nums"
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <span className="text-[22px] font-bold text-[#16A34A] tabular-nums whitespace-nowrap">
+                        {formatINR(effectiveAmt)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreditAmtInput(String(Math.round(defaultAmt)));
+                          setEditingCreditAmt(true);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-[#BBF7D0] text-[10.5px] font-bold text-[#15803D] hover:bg-[#DCFCE7]"
+                      >
+                        <Edit3 className="w-2.5 h-2.5" />
+                        <span>{t.editAmountBtn}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="text-xs font-medium text-[#166534] leading-relaxed">
+                {latestMatchedCredit.matched_client_name} — {latestMatchedCredit.plain_summary}
               </div>
 
               <button
@@ -343,19 +312,125 @@ export const BankTab: React.FC<BankTabProps> = ({
                     latestMatchedCredit.matched_client_name || "Client"
                   )
                 }
-                className="w-full h-11 px-4 rounded-[14px] bg-[#16A34A] hover:bg-[#15803D] disabled:bg-slate-300 text-white font-bold text-[13.5px] flex items-center justify-center gap-2 transition-colors"
+                className="w-full h-11 px-4 rounded-[12px] bg-[#16A34A] hover:bg-[#15803D] disabled:bg-slate-300 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 <span>
-                  {latestMatchedCredit.matched_client_name}: {formatINR(effectiveAmt)} {t.markPaid}
+                  {latestMatchedCredit.matched_client_name}:{" "}
+                  <span className="whitespace-nowrap">{formatINR(effectiveAmt)}</span> {t.markPaid}
                 </span>
               </button>
             </div>
           );
         })()}
 
-      {/* 3. Scannable Alert History */}
-      <section className="space-y-2.5">
+      {/* 4. Clean Zero-Jargon Screenshot Upload Card (NO Paste SMS / OCR / Drag / Ctrl+V jargon) */}
+      <div className="rounded-[16px] bg-white border border-[#E2E8F0] p-4 space-y-3">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) processScreenshotFile(f);
+            e.target.value = "";
+          }}
+        />
+
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={checking || analyzing}
+          className="w-full rounded-[16px] border border-[#E2E8F0] hover:border-[#1D4ED8]/50 bg-[#F8FAFC] hover:bg-[#EFF6FF]/40 p-4 text-center transition-colors flex flex-col items-center gap-2"
+        >
+          {previewUrl ? (
+            <div className="w-full space-y-2.5">
+              <div className="relative mx-auto max-w-[200px] rounded-xl overflow-hidden border border-[#E2E8F0] bg-white">
+                <img
+                  src={previewUrl}
+                  alt="Uploaded Screenshot"
+                  className="w-full max-h-36 object-contain"
+                />
+              </div>
+
+              {checking ? (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold text-[#1D4ED8]">
+                    {t.ocrScanningText} {checkProgress}%
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
+                    <div
+                      className="h-full bg-[#1D4ED8] transition-all duration-200"
+                      style={{ width: `${checkProgress}%` }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[12px] bg-[#1D4ED8] text-white text-xs font-bold">
+                  <ImagePlus className="w-4 h-4" />
+                  <span>{t.ocrUploadTitle}</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="w-12 h-12 rounded-2xl bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center">
+                <ImagePlus className="w-6 h-6" />
+              </div>
+              <div className="text-sm font-bold text-[#0F172A]">{t.ocrUploadTitle}</div>
+              <div className="text-xs text-[#64748B] max-w-[260px] leading-snug">
+                {t.ocrUploadSub}
+              </div>
+            </>
+          )}
+        </button>
+
+        {noticeMsg && (
+          <div className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] p-3 text-xs font-semibold text-[#92400E] flex items-start gap-2 animate-slideUp">
+            <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
+            <span className="leading-relaxed">{noticeMsg}</span>
+          </div>
+        )}
+
+        <input
+          type="text"
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          placeholder={t.askQuestionPlaceholder}
+          className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white px-3 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+        />
+
+        {/* 3 Clean 1-Tap Sample Alert Cards */}
+        <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
+          <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
+            {t.ocrSampleHeading}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {SAMPLE_CHIPS.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                disabled={analyzing}
+                onClick={() => handleAnalyzeText(chip.sms)}
+                className={`px-2.5 py-1.5 rounded-full text-[11px] font-bold border transition-colors flex items-center gap-1 ${
+                  chip.id === "scam"
+                    ? "bg-[#FEF2F2] border-[#FECACA] text-[#DC2626] hover:bg-[#FEE2E2]"
+                    : chip.id === "credit"
+                    ? "bg-[#F0FDF4] border-[#BBF7D0] text-[#16A34A] hover:bg-[#DCFCE7]"
+                    : "bg-[#FFFBEB] border-[#FDE68A] text-[#D97706] hover:bg-[#FEF3C7]"
+                }`}
+              >
+                <span>{chip.icon}</span>
+                <span>{chip.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 5. Plain-Language Alert History */}
+      <div className="space-y-2.5">
         {alerts.map((alert) => {
           const isExpanded = Boolean(expandedSmsIds[alert.id]);
           const { dateGroup, timeLabel } = formatRelativeDateTime(alert.created_at, language);
@@ -387,11 +462,47 @@ export const BankTab: React.FC<BankTabProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {alert.amount !== null && (
-                    <span className="text-[22px] leading-none font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
-                      {formatINR(alert.amount)}
-                    </span>
+                  {editingAlertId === alert.id ? (
+                    <div className="flex items-center gap-1 bg-white border border-[#1D4ED8] rounded-lg px-2 py-0.5">
+                      <span className="text-xs font-bold text-[#1D4ED8]">₹</span>
+                      <input
+                        type="number"
+                        autoFocus
+                        value={editingAlertDraft}
+                        onChange={(e) => setEditingAlertDraft(e.target.value)}
+                        onBlur={() => {
+                          const parsed = Number(editingAlertDraft);
+                          if (Number.isFinite(parsed) && parsed > 0) {
+                            setAlertAmtOverrides((prev) => ({ ...prev, [alert.id]: parsed }));
+                          }
+                          setEditingAlertId(null);
+                        }}
+                        className="w-16 text-right font-bold text-sm text-[#0F172A] bg-transparent focus:outline-none tabular-nums"
+                      />
+                    </div>
+                  ) : (
+                    (alertAmtOverrides[alert.id] ?? alert.amount) !== null && (
+                      <div className="inline-flex items-center gap-1">
+                        <span className="text-[22px] leading-none font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
+                          {formatINR((alertAmtOverrides[alert.id] ?? alert.amount) || 0)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingAlertDraft(
+                              String(Math.round((alertAmtOverrides[alert.id] ?? alert.amount) || 0))
+                            );
+                            setEditingAlertId(alert.id);
+                          }}
+                          aria-label={t.editAmountBtn}
+                          className="p-1 rounded-full bg-white border border-[#E2E8F0] text-[#475569] hover:text-[#1D4ED8]"
+                        >
+                          <Edit3 className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    )
                   )}
+
                   <button
                     type="button"
                     onClick={() =>
@@ -409,20 +520,24 @@ export const BankTab: React.FC<BankTabProps> = ({
                 {alert.plain_summary}
               </p>
 
-              <div className="flex items-center justify-between text-[11px] text-[#64748B]">
+              <div className="flex items-center justify-between text-[11px] text-[#64748B] pt-0.5">
                 <span>
                   {dateGroup}
-                  {timeLabel ? ` • ${timeLabel}` : ""}
+                  {timeLabel ? ` · ${timeLabel}` : ""}
                 </span>
                 <button
                   type="button"
                   onClick={() =>
                     setExpandedSmsIds((prev) => ({ ...prev, [alert.id]: !prev[alert.id] }))
                   }
-                  className="inline-flex items-center gap-1 font-semibold text-[#475569]"
+                  className="inline-flex items-center gap-1 font-bold text-[#475569] hover:text-[#0F172A]"
                 >
                   <span>{t.originalSmsLabel}</span>
-                  {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                  {isExpanded ? (
+                    <ChevronUp className="w-3 h-3" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3" />
+                  )}
                 </button>
               </div>
 
@@ -434,9 +549,9 @@ export const BankTab: React.FC<BankTabProps> = ({
             </div>
           );
         })}
-      </section>
+      </div>
 
-      {/* Full-Screen Red "RUKO!" Scam Intervention Modal */}
+      {/* Full-Screen High-Contrast Red "RUKO!" Scam Intervention Modal */}
       {rukoModalAlert && (
         <div
           role="dialog"

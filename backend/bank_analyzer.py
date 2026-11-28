@@ -230,14 +230,24 @@ def analyze_bank_sms(
     is_scam = any(re.search(pat, low) for pat in SCAM_PATTERNS)
     if is_scam:
         warning = SCAM_WARNINGS.get(language, SCAM_WARNINGS["hinglish"])
+        if language in ("hi", "hinglish") and amount:
+            sp_warning = (
+                f"रुको जी! सावधान रहिए! यह पैसे आने का नहीं, बल्कि आपके खाते से {amt_str} रुपये कटने का फ्रॉड रिक्वेस्ट है। "
+                "भूलकर भी अपना यूपीआई पिन मत डालिएगा!"
+            )
+        else:
+            sp_warning = warning
         prefix = f"₹{amt_str} SCAM ALERT: " if amount else "SCAM ALERT: "
-        sp_warning = SCAM_WARNINGS["hi"] if language == "hinglish" else warning
-        sp_prefix = f"{amt_str} रुपये स्कैम अलर्ट: " if (language == "hinglish" and amount) else prefix
+        plain_out = (
+            f"₹{amt_str} SCAM ALERT: {sp_warning}"
+            if language == "hi" and amount
+            else prefix + warning
+        )
         return {
             "category": "scam",
             "amount": amount,
-            "plain_summary": prefix + warning,
-            "speech_text": sp_prefix + sp_warning,
+            "plain_summary": plain_out,
+            "speech_text": sp_warning,
             "is_scam": True,
             "matched_card_id": None,
             "matched_client_name": None,

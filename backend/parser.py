@@ -1141,11 +1141,11 @@ READBACK_TEMPLATES: Dict[str, Dict[str, str]] = {
         "repair_client": "Ji, client ka naam samajh nahi aaya. Kripya peele box se sahi client card chunein.",
     },
     "hi": {
-        "noise": "माफ़ कीजिए जी, आवाज़ साफ़ नहीं आई। कृपया थोड़ा पास से आराम से दोबारा बोलें।",
+        "noise": "माफ़ कीजिएगा जी, आवाज़ साफ नहीं सुनाई दी। एक बार फिर से माइक दबाकर आराम से बोलिएगा।",
         "disambiguate": "जी, एक से ज़्यादा {name} मिले हैं। सही ग्राहक चुनें: {options}।",
-        "work_card": "जी बिल्कुल! नया काम कार्ड तैयार है: {client} के लिए {trade}, {rate} रुपये रोज़। क्या इसे पक्का सेव कर दूँ? हाँ बोलिए या हरा बटन दबाइए।",
-        "daily_log": "जी बिल्कुल! {client} का हिसाब लिख लिया है: {summary}। कुल {net} रुपये बनते हैं। क्या इसे पक्का सेव कर दूँ? हाँ बोलिए या हरा बटन दबाइए।",
-        "settlement": "{client} का कुल बकाया {net} रुपये है। आप अभी व्हाट्सएप पर बिल भेज सकते हैं।",
+        "work_card": "जी बिल्कुल! {client} के लिए नया काम कार्ड बन गया है — रोज़ाना {rate} रुपये की दिहाड़ी। क्या मैं इसे पक्का सेव कर दूँ? हाँ बोलिए या हरा बटन दबाइए।",
+        "daily_log": "जी बिल्कुल! {client} का हिसाब लिख लिया है: {summary}। कुल {net} रुपये बनते हैं। क्या मैं इसे पक्का सेव कर दूँ? हाँ बोलिए या हरा बटन दबाइए।",
+        "settlement": "{client} के कुल {net} रुपये बाकी हैं — {days} दिन का काम, {parts} रुपये का सामान, और {adv} रुपये की खर्ची घटाकर। आप अभी व्हाट्सएप पर बिल भेज सकते हैं।",
         "repair_amount": "जी, राशि साफ़ नहीं हो पाई। कृपया पीले बॉक्स में सही राशि भर दें।",
         "repair_client": "जी, ग्राहक का नाम स्पष्ट नहीं हुआ। कृपया पीले बॉक्स से सही ग्राहक चुनें।",
     },
@@ -1228,19 +1228,43 @@ def _get_templates(lang: str) -> Dict[str, str]:
     return READBACK_TEMPLATES.get(lang, READBACK_TEMPLATES["hinglish"])
 
 
+_PART_HI_LABELS: Dict[str, str] = {
+    "brush": "ब्रश",
+    "wire": "तार",
+    "pipe": "पाइप",
+    "paint": "पेंट",
+    "putty": "पुट्टी",
+    "petrol": "पेट्रोल",
+    "parking": "पार्किंग",
+    "switch": "स्विच",
+    "capacitor": "कैपेसिटर",
+    "roller": "रोलर",
+    "sandpaper": "रेगमाल",
+    "cement": "सीमेंट",
+    "tape": "टेप",
+    "screw": "स्क्रू",
+}
+
+
 def _summarize_items_for_speech(items: List[LedgerItemDraft], language: str = "hinglish") -> str:
     parts_str: List[str] = []
     for it in items:
         amt = _format_num(it.amount)
         if language == "hi":
             if it.entry_type == "earning":
-                parts_str.append(f"{amt} रुपये कमाई")
+                parts_str.append(f"{amt} रुपये की कमाई जुड़ी है")
             elif it.entry_type == "advance":
-                parts_str.append(f"{amt} रुपये खर्ची घटाकर")
+                note_low = (it.note or "").lower()
+                if "advance" in note_low and "kharchi" not in note_low:
+                    parts_str.append(f"{amt} रुपये का एडवांस कटा है")
+                else:
+                    parts_str.append(f"{amt} रुपये की खर्ची कटी है")
             elif it.entry_type == "parts":
-                parts_str.append(f"{amt} रुपये {it.note or 'सामान'}")
+                raw_note = (it.note or "").strip().lower()
+                hi_part = _PART_HI_LABELS.get(raw_note, "सामान" if raw_note in ("", "parts / samaan", "parts") else it.note)
+                parts_str.append(f"{amt} रुपये का {hi_part} जुड़ा है")
             elif it.entry_type == "payment":
-                parts_str.append(f"{amt} रुपये भुगतान")
+                parts_str.append(f"{amt} रुपये का भुगतान जमा हुआ है")
         elif language == "hinglish":
             if it.entry_type == "earning":
                 parts_str.append(f"{amt} rupaye kamaai")
@@ -1277,6 +1301,7 @@ def parse_voice_command(
     cards: List[WorkCardOut],
     dues_by_card: Optional[Dict[int, ClientDueSummary]] = None,
     today_earnings: Optional[float] = None,
+    voice_gender: str = "female",
 ) -> VoiceParseResponse:
     """
     Deterministic offline Indian-language & code-mix voice parser.
@@ -1410,15 +1435,52 @@ def parse_voice_command(
         else:
             amt = round(sum(max(0.0, d.net_pending) for d in all_dues), 2)
             amt_txt = _format_num(amt)
+            open_clients = [d for d in all_dues if d.net_pending > 0][:3]
             if language == "en":
-                summary_txt = f"Total pending dues across all clients: ₹{amt_txt}."
-                speech_txt = f"Your total pending dues across all clients are {amt_txt} rupees."
+                breakdown = ", ".join(
+                    f"{d.client_name}: ₹{_format_num(d.net_pending)}" for d in open_clients
+                )
+                summary_txt = (
+                    f"Total pending dues: ₹{amt_txt}" + (f" ({breakdown})." if breakdown else ".")
+                )
+                sp_break = ", ".join(
+                    f"{d.client_name} {_format_num(d.net_pending)} rupees" for d in open_clients
+                )
+                speech_txt = (
+                    f"Your total pending dues are {amt_txt} rupees"
+                    + (f" — {sp_break}." if sp_break else ".")
+                )
             elif language == "hinglish":
-                summary_txt = f"Sabhi clients ka kul ₹{amt_txt} baaki lena hai."
-                speech_txt = f"सभी ग्राहकों से कुल {amt_txt} रुपये बाकी लेना है।"
+                breakdown = ", ".join(
+                    f"{d.client_name} ₹{_format_num(d.net_pending)}" for d in open_clients
+                )
+                summary_txt = (
+                    f"Sabhi clients ka kul ₹{amt_txt} baaki lena hai"
+                    + (f" ({breakdown})." if breakdown else ".")
+                )
+                sp_break = ", ".join(
+                    f"{d.client_name} से {_format_num(d.net_pending)} रुपये" for d in open_clients
+                )
+                intro_verb = "जोड़ लिया है"
+                speech_txt = (
+                    f"मैंने आपका कुल हिसाब {intro_verb} — सभी ग्राहकों से कुल {amt_txt} रुपये बाकी लेने हैं"
+                    + (f", जैसे {sp_break}।" if sp_break else "।")
+                )
             else:
-                summary_txt = f"सभी ग्राहकों से कुल ₹{amt_txt} बाकी लेना है।"
-                speech_txt = f"सभी ग्राहकों से कुल {amt_txt} रुपये बाकी लेना है।"
+                breakdown = ", ".join(
+                    f"{d.client_name} ₹{_format_num(d.net_pending)}" for d in open_clients
+                )
+                summary_txt = (
+                    f"सभी ग्राहकों से कुल ₹{amt_txt} बाकी लेने हैं"
+                    + (f" ({breakdown})।" if breakdown else "।")
+                )
+                sp_break = ", ".join(
+                    f"{d.client_name} से {_format_num(d.net_pending)} रुपये" for d in open_clients
+                )
+                speech_txt = (
+                    f"सभी ग्राहकों से कुल {amt_txt} रुपये बाकी लेने हैं"
+                    + (f" — {sp_break}।" if sp_break else "।")
+                )
 
         return VoiceParseResponse(
             status="query",
@@ -1611,8 +1673,18 @@ def parse_voice_command(
 
     # 4. Single client or unmatched client daily_log
     matched_card = matched_cards[0] if len(matched_cards) == 1 else None
+    extracted_unmatched_name = (
+        _extract_client_name_for_new_card(corrected) if matched_card is None else "New Client"
+    )
+    has_named_new_client = (
+        matched_card is None and extracted_unmatched_name != "New Client"
+    )
     card_id = matched_card.id if matched_card else None
-    client_name = matched_card.client_name if matched_card else "Unassigned Client"
+    client_name = (
+        matched_card.client_name
+        if matched_card
+        else (extracted_unmatched_name if has_named_new_client else "Unassigned Client")
+    )
     rate = matched_card.daily_rate if matched_card else 0.0
 
     items, uncertain_field = _parse_daily_log_clauses(corrected, card_id, client_name, rate)
@@ -1620,14 +1692,16 @@ def parse_voice_command(
     # Fallback if no structured clauses matched (e.g. "Ramesh ji 500 advance" or plain number + client)
     if not items:
         nums = [float(x) for x in re.findall(r"\b(\d+(?:\.\d+)?)\b", corrected)]
-        if matched_card and nums:
+        if (matched_card or has_named_new_client) and nums:
             items.append(
                 LedgerItemDraft(
                     card_id=card_id,
                     client_name=client_name,
                     entry_type="earning",
                     amount=nums[0],
-                    days=round(nums[0] / matched_card.daily_rate, 2) if matched_card.daily_rate > 0 else 1.0,
+                    days=round(nums[0] / matched_card.daily_rate, 2)
+                    if (matched_card and matched_card.daily_rate > 0)
+                    else 1.0,
                     note="Work logged",
                     status="confirmed",
                 )
@@ -1651,11 +1725,37 @@ def parse_voice_command(
                 status="noise_retry",
                 intent="unclear_noise",
                 readback_text=tpl["noise"],
+                speech_text=READBACK_TEMPLATES["hi"]["noise"] if language == "hinglish" else tpl["noise"],
                 normalized_transcript=corrected,
                 engine=engine,
             )
 
-    if matched_card is None:
+    new_card_draft: Optional[WorkCardCreate] = None
+    if has_named_new_client and items:
+        # Preserve named new client & prepare 1-tap new WorkCard + Ledger save draft
+        inferred_rate = 600.0
+        for it in items:
+            if it.entry_type == "earning" and it.amount > 0:
+                inferred_rate = round(it.amount / max(0.25, it.days or 1.0), 2)
+                break
+            elif it.amount >= 200:
+                inferred_rate = it.amount
+                break
+        new_card_draft = WorkCardCreate(
+            client_name=client_name,
+            trade=_detect_trade(corrected),
+            daily_rate=inferred_rate,
+            leave_rule="Sunday chhutti",
+            payout_cycle="Weekly",
+            phone="",
+        )
+        uncertain_field = None
+        for it in items:
+            it.client_name = client_name
+            it.uncertain = False
+            if it.entry_type == "earning" and it.amount == 0:
+                it.amount = inferred_rate
+    elif matched_card is None:
         uncertain_field = "client"
         for it in items:
             it.uncertain = True
@@ -1696,6 +1796,7 @@ def parse_voice_command(
     return VoiceParseResponse(
         status="parsed",
         intent="daily_log",
+        work_card_draft=new_card_draft,
         items=items,
         matched_card=matched_card,
         net_balance_preview=net_preview,

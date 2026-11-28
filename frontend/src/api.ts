@@ -56,7 +56,12 @@ export const api = {
       method: "DELETE",
     }),
 
-  parseVoice: (payload: { transcript: string; language: string; active_tab: string }) =>
+  parseVoice: (payload: {
+    transcript: string;
+    language: string;
+    active_tab: string;
+    voice_gender?: "female" | "male";
+  }) =>
     request<VoiceParseResponse>("/api/voice/parse", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -72,7 +77,12 @@ export const api = {
 
   listBankAlerts: () => request<BankAlert[]>("/api/bank/alerts"),
 
-  analyzeBankSms: (payload: { sms_text: string; question?: string; language: string }) =>
+  analyzeBankSms: (payload: {
+    sms_text: string;
+    question?: string;
+    language: string;
+    voice_gender?: "female" | "male";
+  }) =>
     request<BankAlert>("/api/bank/analyze", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -84,6 +94,7 @@ export const api = {
     extracted_text?: string;
     question?: string;
     language: string;
+    voice_gender?: "female" | "male";
   }) =>
     request<BankAlert>("/api/bank/analyze-image", {
       method: "POST",
@@ -105,9 +116,15 @@ export const api = {
     }),
 
   fetchTtsAudio: async (
-    payload: { text: string; language: string; urgent?: boolean },
+    payload: {
+      text: string;
+      language: string;
+      voice_gender?: "female" | "male";
+      speed?: "slow" | "normal" | "fast";
+      urgent?: boolean;
+    },
     signal?: AbortSignal
-  ): Promise<Blob> => {
+  ): Promise<{ blob: Blob; voice: string }> => {
     const res = await fetch("/api/tts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -117,6 +134,8 @@ export const api = {
     if (!res.ok) {
       throw new Error(`TTS HTTP ${res.status}`);
     }
-    return res.blob();
+    const voice = res.headers.get("X-TTS-Voice") || "";
+    const blob = await res.blob();
+    return { blob, voice };
   },
 };

@@ -1,6 +1,6 @@
 import { api } from "../api";
 import { getLanguageMeta } from "../i18n/translations";
-import { LanguageCode } from "../types";
+import { LanguageCode, VoiceGender, VoiceSpeed } from "../types";
 
 const TIER1_NEURAL_NAMES = [
   "swara",
@@ -255,17 +255,17 @@ export function unlockSpeechAudio(audioElement?: HTMLAudioElement | null): void 
   }
 }
 
-const NEURAL_LABEL: Record<LanguageCode, string> = {
-  hi: "Neural Voice (Swara)",
-  hinglish: "Neural Voice (Swara)",
-  en: "Neural Voice (Neerja)",
-  ta: "Neural Voice (Pallavi)",
-  te: "Neural Voice (Shruti)",
-  mr: "Neural Voice (Aarohi)",
-  kn: "Neural Voice (Sapna)",
-  bn: "Neural Voice (Tanishaa)",
-  gu: "Neural Voice (Dhwani)",
-  ml: "Neural Voice (Sobhna)",
+const NEURAL_LABEL: Record<LanguageCode, Record<VoiceGender, string>> = {
+  hi: { female: "Neural Voice: Swara", male: "Neural Voice: Madhur" },
+  hinglish: { female: "Neural Voice: Swara", male: "Neural Voice: Madhur" },
+  en: { female: "Neural Voice: Neerja", male: "Neural Voice: Prabhat" },
+  ta: { female: "Neural Voice: Pallavi", male: "Neural Voice: Valluvar" },
+  te: { female: "Neural Voice: Shruti", male: "Neural Voice: Mohan" },
+  mr: { female: "Neural Voice: Aarohi", male: "Neural Voice: Manohar" },
+  kn: { female: "Neural Voice: Sapna", male: "Neural Voice: Gagan" },
+  bn: { female: "Neural Voice: Tanishaa", male: "Neural Voice: Bashkar" },
+  gu: { female: "Neural Voice: Dhwani", male: "Neural Voice: Niranjan" },
+  ml: { female: "Neural Voice: Sobhna", male: "Neural Voice: Midhun" },
 };
 
 /**
@@ -277,6 +277,8 @@ export function speakSmart(
   rawText: string,
   lang: LanguageCode,
   options: {
+    voiceGender?: VoiceGender;
+    voiceSpeed?: VoiceSpeed;
     urgent?: boolean;
     muted?: boolean;
     offline?: boolean;
@@ -286,6 +288,8 @@ export function speakSmart(
     onDone?: () => void;
   } = {}
 ): SpeakSessionHandle {
+  const gender: VoiceGender = options.voiceGender === "male" ? "male" : "female";
+  const speed: VoiceSpeed = options.voiceSpeed || "normal";
   let cancelled = false;
   let abortCtrl: AbortController | null = null;
   let fallbackHandle: SpeakSessionHandle | null = null;
@@ -328,7 +332,7 @@ export function speakSmart(
 
   const startBrowserFallback = () => {
     if (cancelled) return;
-    options.onSourceResolved?.("Offline Browser Voice");
+    options.onSourceResolved?.("Offline Fallback");
     fallbackHandle = speakBrowserChunked(rawText, lang, {
       urgent: options.urgent,
       muted: options.muted,
@@ -342,17 +346,19 @@ export function speakSmart(
     return { cancel: cancelAll };
   }
 
-  // Primary path: Microsoft Neural Indian Voices via POST /api/tts (fast 2800ms timeout)
+  // Primary path: Microsoft Neural Indian Voices via POST /api/tts (generous 6500ms timeout)
   const runNeural = async () => {
     abortCtrl = new AbortController();
-    const timeoutId = window.setTimeout(() => abortCtrl?.abort(), 2800);
+    const timeoutId = window.setTimeout(() => abortCtrl?.abort(), 6500);
 
     try {
       options.onStart?.();
-      const blob = await api.fetchTtsAudio(
+      const { blob, voice } = await api.fetchTtsAudio(
         {
           text: prepareForNaturalSpeech(rawText, lang) || rawText,
           language: lang,
+          voice_gender: gender,
+          speed,
           urgent: Boolean(options.urgent),
         },
         abortCtrl.signal
@@ -361,7 +367,12 @@ export function speakSmart(
 
       if (cancelled) return;
 
-      options.onSourceResolved?.(NEURAL_LABEL[lang] || "Neural Voice (Swara)");
+      const shortVoice = voice ? voice.replace(/^[a-z]{2}-[A-Z]{2}-/, "").replace(/Neural$/, "") : "";
+      options.onSourceResolved?.(
+        shortVoice
+          ? `Neural Voice: ${shortVoice}`
+          : NEURAL_LABEL[lang]?.[gender] || "Neural Voice: Swara"
+      );
 
       const audioEl = options.audioElement || new Audio();
       activeObjectUrl = URL.createObjectURL(blob);

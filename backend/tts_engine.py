@@ -3,23 +3,32 @@ from __future__ import annotations
 import logging
 import re
 from collections import OrderedDict
-from typing import Dict, Tuple
+from typing import Dict, Literal, Tuple
 
 import edge_tts
 
 logger = logging.getLogger("shramvani.tts")
 
-VOICE_MAP: Dict[str, str] = {
-    "hi": "hi-IN-SwaraNeural",
-    "hinglish": "hi-IN-SwaraNeural",
-    "en": "en-IN-NeerjaNeural",
-    "ta": "ta-IN-PallaviNeural",
-    "te": "te-IN-ShrutiNeural",
-    "mr": "mr-IN-AarohiNeural",
-    "kn": "kn-IN-SapnaNeural",
-    "bn": "bn-IN-TanishaaNeural",
-    "gu": "gu-IN-DhwaniNeural",
-    "ml": "ml-IN-SobhnaNeural",
+VoiceGender = Literal["female", "male"]
+VoiceSpeed = Literal["slow", "normal", "fast"]
+
+VOICE_PERSONAS: Dict[str, Dict[VoiceGender, str]] = {
+    "hi": {"female": "hi-IN-SwaraNeural", "male": "hi-IN-MadhurNeural"},
+    "hinglish": {"female": "hi-IN-SwaraNeural", "male": "hi-IN-MadhurNeural"},
+    "en": {"female": "en-IN-NeerjaNeural", "male": "en-IN-PrabhatNeural"},
+    "ta": {"female": "ta-IN-PallaviNeural", "male": "ta-IN-ValluvarNeural"},
+    "te": {"female": "te-IN-ShrutiNeural", "male": "te-IN-MohanNeural"},
+    "mr": {"female": "mr-IN-AarohiNeural", "male": "mr-IN-ManoharNeural"},
+    "kn": {"female": "kn-IN-SapnaNeural", "male": "kn-IN-GaganNeural"},
+    "bn": {"female": "bn-IN-TanishaaNeural", "male": "bn-IN-BashkarNeural"},
+    "gu": {"female": "gu-IN-DhwaniNeural", "male": "gu-IN-NiranjanNeural"},
+    "ml": {"female": "ml-IN-SobhnaNeural", "male": "ml-IN-MidhunNeural"},
+}
+
+SPEED_RATE_MAP: Dict[str, str] = {
+    "slow": "-12%",
+    "normal": "-3%",
+    "fast": "+8%",
 }
 
 CURRENCY_WORD: Dict[str, str] = {
@@ -35,8 +44,14 @@ CURRENCY_WORD: Dict[str, str] = {
     "en": "rupees",
 }
 
-_TTS_CACHE: OrderedDict[Tuple[str, str, bool], bytes] = OrderedDict()
-_MAX_CACHE_ITEMS = 64
+_TTS_CACHE: OrderedDict[Tuple[str, str, str, str, bool], Tuple[bytes, str]] = OrderedDict()
+_MAX_CACHE_ITEMS = 80
+
+
+def get_neural_voice_id(language: str, voice_gender: str = "female") -> str:
+    gender: VoiceGender = "male" if voice_gender == "male" else "female"
+    lang_map = VOICE_PERSONAS.get(language, VOICE_PERSONAS["hinglish"])
+    return lang_map[gender]
 
 
 def prepare_for_speech(text: str, language: str) -> str:
@@ -48,10 +63,11 @@ def prepare_for_speech(text: str, language: str) -> str:
     out = re.sub(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]+", " ", text)
     out = re.sub(r"[•|·*_#`~\[\]()✕✓→←]+", " ", out)
 
-    cur_word = CURRENCY_WORD.get(language, "rupees")
+    # For Hinglish or Hindi, always speak currency cleanly in Devanagari/native word
+    cur_word = "रुपये" if language == "hi" else CURRENCY_WORD.get(language, "rupees")
     # Remove Indian commas inside digits e.g. 1,830 -> 1830
     out = re.sub(r"(?<=\d),(?=\d)", "", out)
-    # Convert +₹1200 / -₹200 / ₹1200 into natural spoken currency with brief surrounding pauses
+    # Convert +₹1200 / -₹200 / ₹1200 into natural spoken currency with gentle pause
     out = re.sub(r"[+-]?\s*₹\s*(\d+(?:\.\d+)?)", rf", \1 {cur_word}, ", out)
 
     if language == "hi":
@@ -69,10 +85,11 @@ def prepare_for_speech(text: str, language: str) -> str:
         out = re.sub(r"\b0\.5\s*(?:din|day)\b", "aadha din", out, flags=re.IGNORECASE)
         out = re.sub(r"\b2\.5\s*(?:din|day)\b", "dhai din", out, flags=re.IGNORECASE)
         out = re.sub(r"/\s*(?:day|din)", " roz", out, flags=re.IGNORECASE)
-        out = re.sub(r"\bUPI\b", "U P I", out, flags=re.IGNORECASE)
-        out = re.sub(r"\bKYC\b", "K Y C", out, flags=re.IGNORECASE)
-        out = re.sub(r"\bMAB\b", "minimum balance", out, flags=re.IGNORECASE)
-        out = re.sub(r"\bSMS\b", "S M S", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bUPI\b", "यूपीआई", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bKYC\b", "केवाईसी", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bMAB\b", "मिनिमम बैलेंस", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bSMS\b", "एसएमएस", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bPIN\b", "पिन", out, flags=re.IGNORECASE)
     else:
         out = re.sub(r"\b1\.5\s*days?\b", "one and a half days", out, flags=re.IGNORECASE)
         out = re.sub(r"\b0\.5\s*days?\b", "half a day", out, flags=re.IGNORECASE)
@@ -82,13 +99,12 @@ def prepare_for_speech(text: str, language: str) -> str:
         out = re.sub(r"\bMAB\b", "minimum balance", out, flags=re.IGNORECASE)
         out = re.sub(r"\bSMS\b", "S M S", out, flags=re.IGNORECASE)
 
-    # Clean duplicate commas/spaces and trim leading/trailing punctuation pauses
     out = re.sub(r"\s*,\s*(?:,\s*)+", ", ", out)
     out = re.sub(r"\s+", " ", out).strip(" ,")
     return out
 
 
-async def _run_edge_tts(text: str, voice: str, rate: str, pitch: str) -> bytes:
+async def _run_edge_tts(text: str, voice: str, rate: str, pitch: str = "+0Hz") -> bytes:
     communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate, pitch=pitch)
     chunks: list[bytes] = []
     async for chunk in communicate.stream():
@@ -100,49 +116,81 @@ async def _run_edge_tts(text: str, voice: str, rate: str, pitch: str) -> bytes:
     return audio
 
 
-async def synthesize_speech(text: str, language: str = "hinglish", urgent: bool = False) -> bytes:
-    """Synthesize warm neural MP3 bytes via edge-tts with an in-memory 64-item LRU cache."""
-    cleaned = prepare_for_speech(text, language)
+async def synthesize_speech(
+    text: str,
+    language: str = "hinglish",
+    voice_gender: str = "female",
+    speed: str = "normal",
+    urgent: bool = False,
+) -> Tuple[bytes, str]:
+    """
+    Synthesize warm continuous neural MP3 bytes via edge-tts with an 80-item LRU cache.
+    Returns (mp3_bytes, voice_id). Never artificially alters pitch (+0Hz always).
+    """
+    gender = "male" if voice_gender == "male" else "female"
+    spd = speed if speed in SPEED_RATE_MAP else "normal"
+    # Always normalize Hinglish through Hindi rules when Devanagari text is passed
+    prep_lang = "hi" if (language == "hinglish" and re.search(r"[\u0900-\u097F]", text)) else language
+    cleaned = prepare_for_speech(text, prep_lang)
     if not cleaned:
         raise ValueError("Nothing to speak")
 
-    cache_key = (cleaned, language, bool(urgent))
+    voice = get_neural_voice_id(language, gender)
+    rate = SPEED_RATE_MAP.get(spd, "-3%")
+    pitch = "+0Hz"
+
+    cache_key = (cleaned, language, gender, spd, bool(urgent))
     if cache_key in _TTS_CACHE:
         _TTS_CACHE.move_to_end(cache_key)
         return _TTS_CACHE[cache_key]
 
-    voice = VOICE_MAP.get(language, "hi-IN-SwaraNeural")
-    rate = "-12%"
-    pitch = "+0Hz"
-
     try:
         audio = await _run_edge_tts(cleaned, voice, rate, pitch)
     except Exception as exc:
-        logger.warning("edge-tts synthesis failed for voice=%s lang=%s: %s", voice, language, exc)
+        logger.error(
+            "edge-tts synthesis failed for voice=%s lang=%s gender=%s speed=%s: %s",
+            voice,
+            language,
+            gender,
+            spd,
+            exc,
+        )
         raise
 
-    _TTS_CACHE[cache_key] = audio
+    _TTS_CACHE[cache_key] = (audio, voice)
     if len(_TTS_CACHE) > _MAX_CACHE_ITEMS:
         _TTS_CACHE.popitem(last=False)
-    return audio
+    return audio, voice
 
 
-PREWARM_PHRASES: list[tuple[str, str]] = [
-    ("hi", "नमस्ते जी, श्रमवाणी में स्वागत है। बोलकर काम और हिसाब लिखने के लिए माइक दबाएं।"),
-    ("en", "Welcome to ShramVani. Tap the microphone and speak to log your work or check dues."),
-    ("hi", "जी बिल्कुल! शर्मा जी का डेढ़ दिन काम और 600 रुपये तार का हिसाब लिख लिया है। क्या सेव कर दूँ?"),
-    ("hi", "एक से ज़्यादा शर्मा मिले हैं। सही ग्राहक चुनें।"),
-    ("hi", "शर्मा जी का कुल बाकी हिसाब तैयार है।"),
-    ("hi", "वर्मा जी का आधा दिन काम और 350 रुपये पाइप सामान लिख लिया है। क्या सेव कर दूँ?"),
-    ("en", "Got it! I have drafted today's entry. Shall I save it to your ledger?"),
-    ("en", "I found more than one Sharma. Please tap the right client."),
+PREWARM_PHRASES: list[tuple[str, str, str]] = [
+    (
+        "hi",
+        "female",
+        "नमस्ते जी! श्रमवाणी में आपका स्वागत है। मैं आपकी काम और हिसाब की साथी हूँ। बस नीचे वाला माइक दबाकर बोलिए, आपका सारा हिसाब मैं संभाल लूँगी।",
+    ),
+    (
+        "hi",
+        "male",
+        "नमस्ते जी! श्रमवाणी में आपका स्वागत है। मैं आपका काम और हिसाब का साथी हूँ। बस नीचे वाला माइक दबाकर बोलिए, आपका सारा हिसाब मैं संभाल लूँगा।",
+    ),
+    (
+        "en",
+        "female",
+        "Namaste! Welcome to ShramVani. Just tap the mic and speak naturally—I will take care of your work log and calculations.",
+    ),
+    (
+        "hi",
+        "female",
+        "माफ़ कीजिएगा जी, आवाज़ साफ नहीं सुनाई दी। एक बार फिर से माइक दबाकर आराम से बोलिएगा।",
+    ),
 ]
 
 
 async def prewarm_tts_cache() -> None:
     """Silently pre-warm core welcome & demo phrases in the background without blocking startup."""
-    for lang, phrase in PREWARM_PHRASES:
+    for lang, gender, phrase in PREWARM_PHRASES:
         try:
-            await synthesize_speech(phrase, language=lang, urgent=False)
+            await synthesize_speech(phrase, language=lang, voice_gender=gender, speed="normal")
         except Exception as exc:
-            logger.debug("TTS prewarm skipped (%s): %s", lang, exc)
+            logger.debug("TTS prewarm skipped (%s/%s): %s", lang, gender, exc)

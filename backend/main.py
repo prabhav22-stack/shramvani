@@ -260,6 +260,7 @@ def voice_parse(payload: VoiceParseRequest) -> VoiceParseResponse:
         cards=cards,
         dues_by_card=dues_map,
         today_earnings=_fetch_today_earnings(),
+        voice_gender=payload.voice_gender,
     )
 
 
@@ -525,18 +526,24 @@ def delete_ledger_entry(entry_id: int) -> Dict[str, object]:
 @app.post("/api/tts")
 async def generate_tts(payload: TTSRequest) -> Response:
     try:
-        audio_bytes = await synthesize_speech(
+        audio_bytes, voice_id = await synthesize_speech(
             text=payload.text,
             language=payload.language,
+            voice_gender=payload.voice_gender,
+            speed=payload.speed,
             urgent=payload.urgent,
         )
         return Response(
             content=audio_bytes,
             media_type="audio/mpeg",
-            headers={"Cache-Control": "public, max-age=3600"},
+            headers={
+                "Cache-Control": "public, max-age=3600",
+                "X-TTS-Engine": "edge-tts-neural",
+                "X-TTS-Voice": voice_id,
+            },
         )
     except Exception as exc:
-        logger.warning("Neural TTS synthesis failed for lang=%s: %s", payload.language, exc)
+        logger.error("Neural TTS synthesis failed for lang=%s: %s", payload.language, exc)
         raise HTTPException(status_code=503, detail=f"Neural TTS unavailable: {exc}") from exc
 
 

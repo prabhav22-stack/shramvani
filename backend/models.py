@@ -57,6 +57,7 @@ class VoiceParseRequest(BaseModel):
     transcript: str
     language: str = "hinglish"
     active_tab: str = "log"
+    voice_gender: Literal["female", "male"] = "female"
 
 
 class DisambiguationCandidate(BaseModel):
@@ -135,6 +136,8 @@ class VoiceParseResponse(BaseModel):
 class TTSRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=1500)
     language: str = "hinglish"
+    voice_gender: Literal["female", "male"] = "female"
+    speed: Literal["slow", "normal", "fast"] = "normal"
     urgent: bool = False
 
 
@@ -152,6 +155,7 @@ class BankAnalyzeRequest(BaseModel):
     sms_text: str = Field(..., min_length=1)
     question: Optional[str] = None
     language: str = "hinglish"
+    voice_gender: Literal["female", "male"] = "female"
 
 
 class BankImageAnalyzeRequest(BaseModel):
@@ -160,6 +164,7 @@ class BankImageAnalyzeRequest(BaseModel):
     extracted_text: Optional[str] = None
     question: Optional[str] = None
     language: str = "hinglish"
+    voice_gender: Literal["female", "male"] = "female"
 
 
 class BankAlertOut(BaseModel):

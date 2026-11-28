@@ -351,3 +351,42 @@ def test_voice_query_intent(sample_cards):
     assert q3.status == "query"
     assert q3.query_type == "earnings_summary"
     assert q3.query_amount == 1850.0
+
+    # Total pending breakdown query
+    q4 = parse_voice_command("Mera kul kitna baaki hai?", "hinglish", sample_cards, dues_by_card, 1850.0)
+    assert q4.intent == "query"
+    assert q4.status == "query"
+    assert q4.query_amount == 3030.0
+    assert "Ramesh" in (q4.speech_text or "")
+
+
+def test_hindi_gender_agreement_and_unseen_client(sample_cards):
+    # Grammatically proper feminine/masculine Hindi nouns
+    res = parse_voice_command(
+        "आज रमेश जी के यहाँ पूरा दिन काम, 200 खर्ची लिया, और 180 का ब्रश खरीदा",
+        "hi",
+        sample_cards,
+    )
+    assert res.speech_text
+    assert "रुपये की कमाई जुड़ी है" in res.speech_text
+    assert "रुपये की खर्ची कटी है" in res.speech_text
+    assert "रुपये का ब्रश जुड़ा है" in res.speech_text
+
+    # Smart unmatched / new client handling (creates work_card_draft + entry seamlessly)
+    unseen = parse_voice_command("आज गुप्ता जी के यहाँ 800 रुपये का काम किया", "hi", sample_cards)
+    assert unseen.status == "parsed"
+    assert unseen.uncertain_field is None
+    assert unseen.work_card_draft is not None
+    assert "Gupta" in unseen.work_card_draft.client_name
+    assert unseen.items[0].amount == 800.0
+
+
+def test_tts_persona_mapping():
+    from tts_engine import VOICE_PERSONAS, get_neural_voice_id
+
+    assert get_neural_voice_id("hi", "female") == "hi-IN-SwaraNeural"
+    assert get_neural_voice_id("hi", "male") == "hi-IN-MadhurNeural"
+    assert get_neural_voice_id("hinglish", "female") == "hi-IN-SwaraNeural"
+    assert get_neural_voice_id("hinglish", "male") == "hi-IN-MadhurNeural"
+    assert get_neural_voice_id("en", "male") == "en-IN-PrabhatNeural"
+    assert len(VOICE_PERSONAS) == 10

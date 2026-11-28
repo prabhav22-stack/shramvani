@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getLanguageMeta } from "../i18n/translations";
-import { LanguageCode } from "../types";
+import { LanguageCode, VoiceGender, VoiceSpeed } from "../types";
 import { playMicStart, playMicStop } from "../utils/earcons";
 import {
   initVoicesCache,
@@ -51,6 +51,8 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 
 interface UseVoiceOptions {
   language: LanguageCode;
+  voiceGender?: VoiceGender;
+  voiceSpeed?: VoiceSpeed;
   silenceTimeoutMs?: number;
   muted?: boolean;
   offline?: boolean;
@@ -60,6 +62,8 @@ interface UseVoiceOptions {
 
 export function useVoice({
   language,
+  voiceGender = "female",
+  voiceSpeed = "normal",
   silenceTimeoutMs = 3000,
   muted = false,
   offline = false,
@@ -71,7 +75,7 @@ export function useVoice({
   const [interimText, setInterimText] = useState("");
   const [lastSpokenText, setLastSpokenText] = useState("");
   const [voiceSource, setVoiceSource] = useState<string>(
-    offline ? "Offline Browser Voice" : "Neural Voice (Swara)"
+    offline ? "Offline Fallback" : voiceGender === "male" ? "Neural Voice: Madhur" : "Neural Voice: Swara"
   );
   const [silenceRemainingMs, setSilenceRemainingMs] = useState(silenceTimeoutMs);
 
@@ -174,6 +178,8 @@ export function useVoice({
       }
 
       speakSessionRef.current = speakSmart(text, overrideLang || language, {
+        voiceGender,
+        voiceSpeed,
         urgent: opts?.urgent,
         muted,
         offline,
@@ -187,7 +193,7 @@ export function useVoice({
         },
       });
     },
-    [language, muted, offline, stopSpeaking]
+    [language, muted, offline, stopSpeaking, voiceGender, voiceSpeed]
   );
 
   const replayLast = useCallback(() => {
