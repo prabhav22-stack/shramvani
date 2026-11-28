@@ -6,19 +6,37 @@ from typing import Dict, List, Optional, Tuple
 from models import ClientDueSummary
 
 SCAM_PATTERNS = (
-    r"collect\s+request",
-    r"upi\s+collect",
-    r"request\s+from",
-    r"enter\s+(?:your\s+)?upi\s+pin",
-    r"enter\s+pin\s+to\s+receive",
-    r"pin\s+to\s+receive",
-    r"approve\s+mandate",
-    r"kyc[\s-]*verify",
-    r"cashback\s+request",
-    r"pay\s+to\s+receive",
-    r"scan\s+(?:qr|code)\s+to\s+receive",
-    r"pin\s+daal",
-    r"pin\s+dalo",
+    # 1. UPI Collect / Enter-PIN to receive cashback (tolerant of minor OCR spacing/l-i confusions)
+    r"collect\s*request",
+    r"up[il1]\s*collect",
+    r"request\s*from",
+    r"enter\s*(?:your\s*)?(?:up[il1]\s*)?p[il1]n",
+    r"p[il1]n\s*to\s*receive",
+    r"approve\s*mandate",
+    r"cashback\s*request",
+    r"pay\s*to\s*receive",
+    r"scan\s*(?:qr|code)\s*to\s*receive",
+    r"p[il1]n\s*daal",
+    r"p[il1]n\s*dalo",
+)
+
+WRONG_CREDIT_REFUND_PATTERNS = (
+    r"(?:wrongly|mistakenly|by\s+mistake|galti\s+se)\b[\s\S]{0,25}\b(?:credited|sent|send|transferred|bhej|aa\s+gaya)",
+    r"(?:refund|return|wapas)\b[\s\S]{0,20}\b(?:back|to|this|my|number|upi|account|money|bhej|kar|kijiye)",
+)
+
+KYC_LINK_URGENCY_PATTERNS = (
+    r"(?:kyc[\s-]*verify|kyc\s+(?:update|pending|expired|suspend|block))",
+    r"(?:sim\s+(?:will\s+be\s+)?blocked|electricity\s+(?:will\s+be\s+)?(?:cut|disconnected)|power\s+disconnect|account\s+(?:will\s+be\s+)?blocked\s+tonight)",
+    r"(?:bit\.ly|tinyurl\.com|rb\.gy|t\.co|cutt\.ly|\.[a-z0-9-]+\.(?:xyz|top|tk|click|link))\b",
+)
+
+REMOTE_APP_SCAM_PATTERNS = (
+    r"\b(?:anydesk|teamviewer|quicksupport|rustdesk)\b",
+)
+
+GOVT_SCHEME_LOTTERY_FEE_PATTERNS = (
+    r"(?:pm[\s-]*kisan|e[\s-]*shram|eshram|lottery|prize\s+money|kbc)",
 )
 
 CREDIT_PATTERNS = (
@@ -91,6 +109,8 @@ BANK_SIGNAL_TOKENS = (
     "balance", "bal", "inr", "rs.", "rs ", "₹", "imps", "neft", "rtgs", "nach", "mandate",
     "collect", "pin", "kyc", "penalty", "charge", "chrg", "mab", "txn", "utr",
     "sbi", "hdfc", "icici", "axis", "kotak", "pnb", "canara", "rupees", "rupaye",
+    "anydesk", "teamviewer", "quicksupport", "rustdesk", "sim", "electricity", "pm-kisan",
+    "pm kisan", "e-shram", "eshram", "lottery", "refund", "bit.ly", "tinyurl", "galti se", "@ybl", "@oksbi", "@okicici", "@paytm", "@ibl",
     "बैंक", "खाता", "यूपीआई", "पैसे", "रुपये",
 )
 
@@ -101,7 +121,7 @@ def is_bank_or_upi_message(text: str) -> bool:
         return False
     low = text.lower()
     for tok in BANK_SIGNAL_TOKENS:
-        if tok in ("₹", "rs.", "rs ", "बैंक", "खाता", "यूपीआई", "पैसे", "रुपये"):
+        if tok.startswith("@") or tok in ("₹", "rs.", "rs ", "galti se", "बैंक", "खाता", "यूपीआई", "पैसे", "रुपये"):
             if tok in low:
                 return True
         elif tok == "pin":
@@ -226,23 +246,46 @@ def analyze_bank_sms(
     amount = extract_amount(sms_text)
     amt_str = _fmt_amt(amount)
 
-    # 1. Scam Shield check (highest priority)
-    is_scam = any(re.search(pat, low) for pat in SCAM_PATTERNS)
+    # 1. Comprehensive 5-Family Scam Shield check (highest priority)
+    has_collect_pin = any(re.search(pat, low) for pat in SCAM_PATTERNS)
+    has_wrong_refund = any(re.search(pat, low) for pat in WRONG_CREDIT_REFUND_PATTERNS) and any(
+        k in low for k in ("credit", "sent", "upi", "rs", "₹", "galti", "wrongly", "mistakenly")
+    )
+    has_kyc_urgency = any(re.search(pat, low) for pat in KYC_LINK_URGENCY_PATTERNS) and any(
+        k in low for k in ("kyc", "block", "disconnect", "cut", "verify", "update", "http", "bit.ly", "tinyurl", ".xyz", ".top")
+    )
+    has_remote_app = any(re.search(pat, low) for pat in REMOTE_APP_SCAM_PATTERNS)
+    has_govt_lottery_fee = any(re.search(pat, low) for pat in GOVT_SCHEME_LOTTERY_FEE_PATTERNS) and any(
+        k in low for k in ("fee", "pay", "claim", "register", "registration", "rs", "₹", "inr", "upi")
+    )
+    is_scam = has_collect_pin or has_wrong_refund or has_kyc_urgency or has_remote_app or has_govt_lottery_fee
+
     if is_scam:
-        warning = SCAM_WARNINGS.get(language, SCAM_WARNINGS["hinglish"])
-        if language in ("hi", "hinglish") and amount:
-            sp_warning = (
+        if has_collect_pin:
+            hi_detail = (
                 f"रुको जी! सावधान रहिए! यह पैसे आने का नहीं, बल्कि आपके खाते से {amt_str} रुपये कटने का फ्रॉड रिक्वेस्ट है। "
-                "भूलकर भी अपना यूपीआई पिन मत डालिएगा!"
+                "भूलकर भी अपना UPI PIN मत डालिएगा!"
+                if amount
+                else SCAM_WARNINGS["hi"]
             )
+            en_detail = SCAM_WARNINGS["en"]
+        elif has_wrong_refund:
+            hi_detail = "सावधान! 'गलती से पैसे आ गए वापस भेजें' एक आम यूपीआई ठगी है। अनजान नंबर पर पैसे वापस मत भेजें, बैंक या 1930 पर पूछें!"
+            en_detail = "Warning! 'Wrongly credited, please refund' is a common UPI scam. Do not transfer money back to unknown numbers—check your real bank balance first!"
+        elif has_remote_app:
+            hi_detail = "खतरा! AnyDesk या स्क्रीन शेयरिंग ऐप कभी डाउनलोड न करें — ठग आपका पूरा बैंक खाता खाली कर सकते हैं! तुरंत 1930 पर कॉल करें।"
+            en_detail = "Danger! Never install AnyDesk/TeamViewer/QuickSupport for support calls—scammers can control your phone and drain your bank account!"
+        elif has_kyc_urgency:
+            hi_detail = "रुको जी! KYC या बिजली/SIM बंद होने के डर वाले अनजान लिंक पर कभी क्लिक न करें और न UPI PIN डालें। यह फिशिंग फ्रॉड है!"
+            en_detail = "Stop! Fake KYC/SIM block/electricity disconnection alerts with suspicious links are phishing traps. Never click or share OTP/UPI PIN!"
         else:
-            sp_warning = warning
+            hi_detail = "सावधान! PM-Kisan, e-Shram या लॉटरी के नाम पर कोई भी रजिस्ट्रेशन फीस मांगना 100% फ्रॉड है। एक रुपया भी मत भेजें!"
+            en_detail = "Scam alert! Genuine government schemes (PM-Kisan/e-Shram) never charge UPI registration fees or offer lottery cash. Do not pay!"
+
+        warning = hi_detail if language in ("hi", "hinglish") else (en_detail if language == "en" else SCAM_WARNINGS.get(language, SCAM_WARNINGS["hinglish"]))
+        sp_warning = hi_detail if language in ("hi", "hinglish") else warning
         prefix = f"₹{amt_str} SCAM ALERT: " if amount else "SCAM ALERT: "
-        plain_out = (
-            f"₹{amt_str} SCAM ALERT: {sp_warning}"
-            if language == "hi" and amount
-            else prefix + warning
-        )
+        plain_out = prefix + warning if not warning.startswith("रुको") or amount else warning
         return {
             "category": "scam",
             "amount": amount,
@@ -354,7 +397,7 @@ def analyze_bank_sms(
     # 4. General Debit / Info
     if "debited" in low or "withdrawn" in low or "sent" in low:
         summary = (
-            f"Aapke khate se ₹{amt_str} nikale/bheje gaye hain. Agar yeh aapne nahi kiya, toh bank helpline 1930 par call karein."
+            f"Aapke khate se ₹{amt_str} nikale gaye hain. Agar aapne khud nahi bheje, toh turant 1930 par call karein."
             if language != "en"
             else f"₹{amt_str} was debited from your account. If unauthorized, call cyber helpline 1930 immediately."
         )

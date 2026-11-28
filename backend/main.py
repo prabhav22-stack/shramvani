@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Dict, List
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -20,7 +20,6 @@ from database import db_session, init_db, reset_db
 from models import (
     BankAlertOut,
     BankAnalyzeRequest,
-    BankImageAnalyzeRequest,
     ClientDueSummary,
     DuesResponse,
     HealthResponse,
@@ -36,6 +35,7 @@ from models import (
     WorkCardOut,
     WorkerProfileModel,
 )
+from ocr_engine import extract_text_from_image_bytes
 from parser import parse_voice_command
 from tts_engine import prewarm_tts_cache, synthesize_speech
 
@@ -145,7 +145,12 @@ def health_check() -> HealthResponse:
         status="ok",
         engine="gemini" if api_key_set else "local",
         api_key_set=api_key_set,
-        details={"voice_mode": "gemini_enhanced" if api_key_set else "deterministic_local"},
+        details={
+            "voice_mode": "gemini_enhanced" if api_key_set else "deterministic_local",
+            "ocr": "rapidocr",
+            "tts": "edge-tts",
+            "parser": "local-indic-rapidfuzz",
+        },
     )
 
 
@@ -323,7 +328,9 @@ async def transcribe_voice_audio(request: Request) -> Dict[str, object]:
 @app.get("/api/profile", response_model=WorkerProfileModel)
 def get_profile() -> WorkerProfileModel:
     with db_session() as conn:
-        row = conn.execute("SELECT name, trade, upi_id FROM worker_profile WHERE id = 1").fetchone()
+        row = conn.execute(
+            "SELECT name, trade, upi_id, eshram_uan FROM worker_profile WHERE id = 1"
+        ).fetchone()
         if not row:
             return WorkerProfileModel()
         return WorkerProfileModel(**dict(row))
@@ -335,18 +342,20 @@ def save_profile(payload: WorkerProfileModel) -> WorkerProfileModel:
         name=payload.name.strip(),
         trade=payload.trade.strip() or "Karigar",
         upi_id=payload.upi_id.strip() or "rajesh@upi",
+        eshram_uan=payload.eshram_uan.strip()[:16],
     )
     with db_session() as conn:
         conn.execute(
             """
-            INSERT INTO worker_profile (id, name, trade, upi_id)
-            VALUES (1, ?, ?, ?)
+            INSERT INTO worker_profile (id, name, trade, upi_id, eshram_uan)
+            VALUES (1, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 trade = excluded.trade,
-                upi_id = excluded.upi_id
+                upi_id = excluded.upi_id,
+                eshram_uan = excluded.eshram_uan
             """,
-            (cleaned.name, cleaned.trade, cleaned.upi_id),
+            (cleaned.name, cleaned.trade, cleaned.upi_id, cleaned.eshram_uan),
         )
     return cleaned
 
@@ -485,71 +494,60 @@ def analyze_bank(payload: BankAnalyzeRequest) -> BankAlertOut:
 
 
 @app.post("/api/bank/analyze-image", response_model=BankAlertOut)
-async def analyze_bank_image(payload: BankImageAnalyzeRequest) -> BankAlertOut:
+async def analyze_bank_image(
+    file: UploadFile = File(...),
+    language: str = Form("hinglish"),
+    question: str = Form(""),
+    voice_gender: str = Form("female"),
+) -> BankAlertOut:
     """
-    Analyze an uploaded bank/UPI screenshot image.
-    Uses GEMINI_API_KEY Vision extraction if configured; otherwise falls back cleanly to extracted_text.
+    Analyze an uploaded bank/UPI screenshot image using server-side RapidOCR (PP-OCRv4 ONNX).
+    Zero API keys required. Does NOT save unreadable or random non-bank images to SQLite.
     """
-    dues = _compute_dues()
-    extracted = (payload.extracted_text or "").strip()
-    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    content_type = (file.content_type or "").lower()
+    filename_low = (file.filename or "").lower()
+    if content_type and not content_type.startswith("image/") and not filename_low.endswith(
+        (".png", ".jpg", ".jpeg", ".webp")
+    ):
+        raise HTTPException(status_code=400, detail="Only image screenshots are supported")
 
-    if gemini_key:
-        try:
-            url = (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"gemini-2.0-flash:generateContent?key={gemini_key}"
-            )
-            body = {
-                "contents": [
-                    {
-                        "parts": [
-                            {
-                                "text": (
-                                    "Extract all visible bank SMS or UPI notification text verbatim. "
-                                    "If this image is NOT a bank message or UPI payment screen, respond ONLY with NON_BANK_IMAGE."
-                                )
-                            },
-                            {
-                                "inline_data": {
-                                    "mime_type": payload.mime_type,
-                                    "data": payload.image_base64.split(",")[-1],
-                                }
-                            },
-                        ]
-                    }
-                ]
-            }
-            async with httpx.AsyncClient(timeout=12.0) as client:
-                resp = await client.post(url, json=body)
-                if resp.is_success:
-                    data = resp.json()
-                    cand = (
-                        data.get("candidates", [{}])[0]
-                        .get("content", {})
-                        .get("parts", [{}])[0]
-                        .get("text", "")
-                        .strip()
-                    )
-                    if cand:
-                        extracted = "" if "NON_BANK_IMAGE" in cand else cand
-        except Exception as exc:
-            logger.warning("Gemini Vision call failed, using extracted fallback: %s", exc)
+    image_bytes = await file.read()
+    if len(image_bytes) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Screenshot too large (max 8MB)")
 
-    if not extracted:
-        analysis = analyze_bank_sms(
-            sms_text="non-bank image upload",
-            language=payload.language,
-            dues=dues.clients,
-            question=payload.question,
+    try:
+        ocr_result = extract_text_from_image_bytes(image_bytes)
+    except Exception as exc:
+        logger.warning("RapidOCR failed on uploaded image: %s", exc)
+        ocr_result = {"text": "", "avg_confidence": 0.0, "line_count": 0}
+
+    extracted = str(ocr_result.get("text") or "").strip()
+    if not extracted or len(extracted) < 10:
+        unreadable_msg = (
+            "फोटो साफ नहीं दिख रही है जी। कृपया बैंक मैसेज का साफ और पूरा स्क्रीनशॉट दोबारा अपलोड करें।"
+            if language in ("hi", "hinglish")
+            else "Could not read the image clearly. Please upload a sharper, complete screenshot of the bank message."
         )
-        return _persist_or_return_bank_alert("", analysis)
+        return BankAlertOut(
+            id=0,
+            raw_text="",
+            category="unreadable",
+            amount=None,
+            plain_summary=unreadable_msg,
+            speech_text=unreadable_msg,
+            is_scam=False,
+            matched_card_id=None,
+            matched_client_name=None,
+            matched_pending_amount=None,
+            created_at=datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+        )
 
+    dues = _compute_dues()
     analysis = analyze_bank_sms(
         sms_text=extracted,
-        language=payload.language,
+        language=language,
         dues=dues.clients,
-        question=payload.question,
+        question=question.strip() or None,
     )
     return _persist_or_return_bank_alert(extracted, analysis)
 

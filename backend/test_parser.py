@@ -450,3 +450,107 @@ def test_nbest_rescoring_and_asr_repair(sample_cards):
     assert normalize_indian_numbers("डेढ़ हज़ार") == "1500"
     assert normalize_indian_numbers("ढाई सौ") == "250"
     assert normalize_indian_numbers("पौने दो हज़ार") == "1750"
+
+
+def test_multilingual_indic_transliteration_and_rapidfuzz(sample_cards):
+    # Tamil, Telugu, Devanagari, and misspelled Latin names should all match Ramesh ji cleanly
+    tamil_res = parse_voice_command("ரமேஷ் 650 work done", "ta", sample_cards)
+    assert tamil_res.matched_card is not None
+    assert tamil_res.matched_card.client_name == "Ramesh ji"
+
+    telugu_res = parse_voice_command("రమేష్ 500 kharchi liya", "te", sample_cards)
+    assert telugu_res.matched_card is not None
+    assert telugu_res.matched_card.client_name == "Ramesh ji"
+
+    bengali_res = parse_voice_command("রমেশ জি ৭০০", "bn", sample_cards)
+    assert bengali_res.matched_card is not None
+    assert bengali_res.matched_card.client_name == "Ramesh ji"
+
+    # RapidFuzz typo tolerance ("Varma ji" -> "Verma ji", without colliding with Sharma)
+    cards_with_verma = list(sample_cards) + [
+        WorkCardOut(
+            id=4,
+            client_name="Verma ji",
+            trade="Carpentry",
+            daily_rate=750.0,
+            leave_rule="None",
+            payout_cycle="Weekly",
+            phone="+919800112233",
+            created_at="2026-01-01 10:00:00",
+        )
+    ]
+    verma_res = parse_voice_command("Varma ji 900 work", "hinglish", cards_with_verma)
+    assert verma_res.matched_card is not None
+    assert verma_res.matched_card.client_name == "Verma ji"
+
+
+def test_all_five_scam_families_and_non_bank_guard():
+    # 1. UPI Collect / Enter PIN trap
+    s1 = analyze_bank_sms("UPI Collect Request Rs. 4,500 from KYC-Verify. Enter UPI PIN to receive.", "hinglish", [])
+    assert s1["is_scam"] is True and s1["category"] == "scam" and s1["amount"] == 4500.0
+
+    # 2. Wrongly-credited money + refund trap
+    s2 = analyze_bank_sms("Bhai galti se 2000 send ho gaya hai, please refund back to 9876543210@ybl", "hinglish", [])
+    assert s2["is_scam"] is True and s2["category"] == "scam"
+
+    # 3. KYC / SIM / Electricity block + short link
+    s3 = analyze_bank_sms("Alert: Your SBI KYC expired and SIM card will be blocked tonight. Update bit.ly/kyc-now", "en", [])
+    assert s3["is_scam"] is True and s3["category"] == "scam"
+
+    # 4. Remote screen-sharing app scam
+    s4 = analyze_bank_sms("Download AnyDesk QuickSupport and share 9 digit code for bank refund Rs 3000", "hinglish", [])
+    assert s4["is_scam"] is True and s4["category"] == "scam"
+
+    # 5. Fake government / lottery registration fee trap
+    s5 = analyze_bank_sms("Congratulations! KBC Lottery Rs 25000 approved. Pay registration fee Rs 999 for e-Shram bonus", "hinglish", [])
+    assert s5["is_scam"] is True and s5["category"] == "scam"
+
+    # 6. Random non-bank screenshot text must be strictly rejected
+    nb = analyze_bank_sms("Good evening 08:28 Search Google New Tab WhatsApp Chats Settings", "hinglish", [])
+    assert nb["category"] == "not_bank"
+    assert nb["amount"] is None
+    assert nb["is_scam"] is False
+
+
+def test_rapidocr_bank_and_non_bank_screenshots():
+    from io import BytesIO
+    from PIL import Image, ImageDraw, ImageFont
+    from ocr_engine import extract_text_from_image_bytes
+
+    def _render_png(lines):
+        img = Image.new("RGB", (1150, 320), color=(255, 255, 255))
+        draw = ImageDraw.Draw(img)
+        try:
+            font = ImageFont.load_default(size=28)
+        except TypeError:
+            font = ImageFont.load_default()
+        y = 36
+        for line in lines:
+            draw.text((36, y), line, fill=(15, 23, 42), font=font)
+            y += 56
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    scam_png = _render_png([
+        "You have received a UPI Collect Request",
+        "of Rs. 4,500 from KYC-Verify.",
+        "Enter UPI PIN to receive money.",
+    ])
+    ocr_scam = extract_text_from_image_bytes(scam_png)
+    assert ocr_scam["line_count"] >= 1
+    assert "4,500" in ocr_scam["text"] or "4500" in ocr_scam["text"]
+    analyzed_scam = analyze_bank_sms(ocr_scam["text"], "hinglish", [])
+    assert analyzed_scam["is_scam"] is True
+    assert analyzed_scam["category"] == "scam"
+    assert analyzed_scam["amount"] == 4500.0
+
+    random_png = _render_png([
+        "Good evening 08:28",
+        "Search Google or type URL",
+        "New Tab Settings",
+    ])
+    ocr_random = extract_text_from_image_bytes(random_png)
+    analyzed_random = analyze_bank_sms(ocr_random["text"], "hinglish", [])
+    assert analyzed_random["category"] == "not_bank"
+    assert analyzed_random["amount"] is None
