@@ -55,6 +55,7 @@ class LedgerEntryOut(BaseModel):
 
 class VoiceParseRequest(BaseModel):
     transcript: str
+    alternatives: Optional[List[str]] = None
     language: str = "hinglish"
     active_tab: str = "log"
     voice_gender: Literal["female", "male"] = "female"

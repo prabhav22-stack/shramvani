@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -15,10 +16,10 @@ from models import (
     WorkCardOut,
 )
 
-# Digit normalization for Devanagari & regional numerals
+# Digit normalization for Devanagari, Gurmukhi, Bengali, Gujarati, & South Indian numerals
 INDIC_DIGITS = str.maketrans(
-    "०१२३४५६७८९௦௧௨௩௪௫௬௭௮௯౦౧౨౩౪౫౬౭౮౯೦೧೨೩೪೫೬೭೮೯০১২৩৪৫৬৭৮৯૦૧૨૩૪૫૬૭૮૯൦൧൨൩൪൫൬൭൮൯",
-    "0123456789" * 7,
+    "०१२३४५६७८९௦௧௨௩௪௫௬௭௮௯౦౧౨౩౪౫౬౭౮౯೦೧೨೩೪೫೬೭೮೯০১২৩৪৫৬৭৮৯૦૧૨૩૪૫૬૭૮૯൦൧൨൩൪൫൬൭൮൯੦੧੨੩੪੫੬੭੮੯",
+    "0123456789" * 8,
 )
 
 # Longest-first Devanagari & regional phrase normalization for Chrome live-mic STT
@@ -596,11 +597,18 @@ def normalize_indian_numbers(text: str) -> str:
     and multipliers (sau, hazaar) into exact numeric tokens.
     """
     cleaned = normalize_indic_script_to_tokens(text)
-    # Remove commas inside numbers like 4,500 -> 4500
+    # Remove commas inside numbers like 4,500 -> 4500 and currency slash suffix 600/- -> 600
     cleaned = re.sub(r"(?<=\d),(?=\d)", "", cleaned)
-    # Normalize Rs./₹ prefix spacing
+    cleaned = re.sub(r"(\d+(?:\.\d+)?)\s*/-", r"\1", cleaned)
+    # Normalize Rs./₹ prefix spacing and spaced digits near rupee unit ("6 50 rupaye" -> "650 rupaye")
     cleaned = re.sub(r"[₹]\s*(\d+(?:\.\d+)?)", r"\1", cleaned)
     cleaned = re.sub(r"\b(?:rs\.?|inr)\s*(\d+(?:\.\d+)?)", r"\1", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b(\d)\s+(\d{2,3})\b(?=\s*(?:rupaye|rupee|rupees|rs|inr|रुपये))",
+        r"\1\2",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
 
     # Tokenize keeping punctuation attached separately so positions stay clean
     tokens = re.findall(r"[A-Za-z0-9_.']+|[^\sA-Za-z0-9_.']+", cleaned)
@@ -818,6 +826,15 @@ def is_noise_or_empty(transcript: str) -> bool:
     return False
 
 
+def _phonetic_key(token: str) -> str:
+    """Normalize common Indian English / Hindi spelling variants for fuzzy phonetic matching."""
+    t = token.lower().strip()
+    t = t.replace("sh", "s").replace("ph", "f").replace("v", "w").replace("ee", "i").replace("oo", "u")
+    # Collapse repeated adjacent consonants/vowels (rammeshh -> rames)
+    t = re.sub(r"(.)\1+", r"\1", t)
+    return t
+
+
 def _clean_name_tokens(name: str) -> List[str]:
     tokens = re.findall(r"[a-z0-9]+", name.lower())
     return [t for t in tokens if t not in HONORIFICS and len(t) > 1]
@@ -826,22 +843,41 @@ def _clean_name_tokens(name: str) -> List[str]:
 def match_work_cards(text: str, cards: List[WorkCardOut]) -> List[WorkCardOut]:
     """
     Find all work cards matching the client name mentioned in the transcript.
-    Returns >1 card when ambiguous (e.g., 'Sharma ji' matches both Sharma Electronics & Sharma ji (Flat 302)).
+    Uses exact/substring matching plus phonetic normalization & SequenceMatcher >= 0.76 fuzzy fallback.
     """
     lower = text.lower()
+    text_words = re.findall(r"[a-z0-9]+", lower)
     exact_matches: List[WorkCardOut] = []
     partial_matches: List[WorkCardOut] = []
 
+    def _token_matches_text(card_tok: str) -> bool:
+        if re.search(rf"\b{re.escape(card_tok)}\b", lower):
+            return True
+        # Handle concatenated honorifics like "Sharmaji" / "Rameshji"
+        if any(w == f"{card_tok}ji" or w.startswith(card_tok) and len(card_tok) >= 4 for w in text_words):
+            return True
+        c_phon = _phonetic_key(card_tok)
+        for w in text_words:
+            if w in HONORIFICS or len(w) < 3:
+                continue
+            w_clean = w[:-2] if (len(w) > 4 and w.endswith("ji")) else w
+            if _phonetic_key(w_clean) == c_phon:
+                return True
+            if (
+                difflib.SequenceMatcher(None, card_tok, w_clean).ratio() >= 0.76
+                or difflib.SequenceMatcher(None, c_phon, _phonetic_key(w_clean)).ratio() >= 0.78
+            ):
+                return True
+        return False
+
     for card in cards:
         cname_low = card.client_name.lower()
-        # Full name match (e.g. "sharma electronics" or "flat 302" or "ramesh ji")
         if cname_low in lower:
             exact_matches.append(card)
             continue
 
-        # Check specific distinguishing tokens like "flat 302" or "electronics"
         core_tokens = _clean_name_tokens(card.client_name)
-        matched_tokens = [tok for tok in core_tokens if re.search(rf"\b{re.escape(tok)}\b", lower)]
+        matched_tokens = [tok for tok in core_tokens if _token_matches_text(tok)]
         if len(matched_tokens) == len(core_tokens) and len(core_tokens) > 0:
             exact_matches.append(card)
         elif len(matched_tokens) >= 1:
@@ -850,7 +886,6 @@ def match_work_cards(text: str, cards: List[WorkCardOut]) -> List[WorkCardOut]:
     if len(exact_matches) == 1 and not partial_matches:
         return exact_matches
     if len(exact_matches) == 1 and partial_matches:
-        # e.g. "Sharma Electronics" matched exact; only return exact match if distinguishing token was spoken
         return exact_matches
     if len(exact_matches) > 1:
         return exact_matches
@@ -1295,6 +1330,148 @@ def _summarize_items_for_speech(items: List[LedgerItemDraft], language: str = "h
     return ", ".join(parts_str)
 
 
+ASR_DOMAIN_KEYWORDS = (
+    "kharchi", "advance", "dihadi", "hisaab", "baaki", "samaan", "chhutti",
+    "payment", "roz", "full day", "half day", "dedh", "dhai", "saade",
+    "paune", "overtime", "brush", "pipe", "wire", "paint", "kaam",
+    "खर्ची", "कमाई", "सामान", "हिसाब", "बकाया", "डेढ़", "साढ़े", "छुट्टी", "नहीं",
+)
+
+ASR_MISHEARING_PENALTIES = (
+    "catchy", "chutney", "diwali", "dead in", "is up", "salmon",
+)
+
+
+def repair_asr_confusions(text: str) -> str:
+    """Context-aware repair for common Chrome Web Speech Indian accent mishearings."""
+    if not text:
+        return ""
+    out = text
+
+    # kharchi misheard near number or liya/diya
+    if re.search(r"(?:\d|liya|diya|लिया|दिया)", out, flags=re.IGNORECASE):
+        out = re.sub(
+            r"\b(?:catchy|crunchy|karachi|karchi)\b",
+            "kharchi",
+            out,
+            flags=re.IGNORECASE,
+        )
+
+    # Fractional work/number prefixes
+    out = re.sub(
+        r"\b(?:dead|date|dhed)\s+(din|day|days|hazaar|hajar|sau|so)\b",
+        r"dedh \1",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"\b(?:die|dye|thai)\s+(din|day|days|hazaar|hajar|sau|so)\b",
+        r"dhai \1",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"\b(?:sade|saree|sad)\s+(teen|chaar|char|paanch|panch|cheh|chhe|saat|sat|aath|nau|das)\b",
+        r"saade \1",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"\b(?:pony|pone|pawne)\s+(do|teen|chaar|paanch|sau|hazaar)\b",
+        r"paune \1",
+        out,
+        flags=re.IGNORECASE,
+    )
+
+    # chhutti near weekday name
+    if re.search(r"\b(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday|ravivar|somvar)\b|रविवार", out, flags=re.IGNORECASE):
+        out = re.sub(r"\b(?:chutney|chuti|chutiya|chutti)\b", "chhutti", out, flags=re.IGNORECASE)
+
+    # hisaab near bill/client/query verbs
+    if re.search(r"\b(?:ji|bill|bhejo|dikhao|banao|kitna|baaki|ka|ke)\b", out, flags=re.IGNORECASE):
+        out = re.sub(r"\b(?:is\s+up|he\s+saab|hisab)\b", "hisaab", out, flags=re.IGNORECASE)
+
+    # samaan near number / kharida / liya
+    if re.search(r"(?:\d|kharida|liya|ka\b|खरीदा|लिया)", out, flags=re.IGNORECASE):
+        out = re.sub(r"\b(?:salmon|samman|saman)\b", "samaan", out, flags=re.IGNORECASE)
+
+    # dihadi near number / kaam / din
+    if re.search(r"(?:\d|kaam|din|roz|काम|दिन)", out, flags=re.IGNORECASE):
+        out = re.sub(r"\b(?:diwali|dahadi|dihari)\b", "dihadi", out, flags=re.IGNORECASE)
+
+    # udhaar near number / liya / diya
+    if re.search(r"(?:\d|liya|diya|लिया|दिया)", out, flags=re.IGNORECASE):
+        out = re.sub(r"\b(?:aadhar|udhar)\b", "udhaar", out, flags=re.IGNORECASE)
+
+    out = re.sub(r"\b(?:mystery|mistry)\b", "mistri", out, flags=re.IGNORECASE)
+
+    if re.search(r"\b(?:paint|primer|wall|diwar|painting)\b", out, flags=re.IGNORECASE):
+        out = re.sub(r"\b(?:potty|patti)\b", "putty", out, flags=re.IGNORECASE)
+
+    return out
+
+
+def select_best_transcript(
+    primary: str,
+    alternatives: Optional[List[str]],
+    work_cards: List[Any],
+) -> str:
+    """
+    Score primary transcript and up to 5 ranked ASR alternatives using domain confidence.
+    Picks highest-scoring transcript (preferring primary cleanly on ties).
+    """
+    candidates: List[str] = []
+    for raw in [primary, *(alternatives or [])]:
+        cleaned = (raw or "").strip()
+        if cleaned and cleaned not in candidates:
+            candidates.append(cleaned)
+    if not candidates:
+        return primary
+    if len(candidates) == 1:
+        return candidates[0]
+
+    cards_out: List[WorkCardOut] = []
+    for c in work_cards:
+        if isinstance(c, WorkCardOut):
+            cards_out.append(c)
+        elif isinstance(c, dict):
+            cards_out.append(WorkCardOut(**c))
+
+    def _score_candidate(cand: str) -> int:
+        low_raw = cand.lower()
+        norm = normalize_indian_numbers(repair_asr_confusions(cand))
+        low_norm = norm.lower()
+        score = 0
+
+        if cards_out and match_work_cards(norm, cards_out):
+            score += 4
+
+        for kw in ASR_DOMAIN_KEYWORDS:
+            if kw.isascii():
+                if re.search(rf"\b{re.escape(kw)}\b", low_norm):
+                    score += 3
+            elif kw in low_norm:
+                score += 3
+
+        if re.search(r"\d+(?:\.\d+)?", norm):
+            score += 2
+
+        for bad in ASR_MISHEARING_PENALTIES:
+            if re.search(rf"\b{re.escape(bad)}\b", low_raw):
+                score -= 3
+
+        return score
+
+    best_cand = candidates[0]
+    best_score = _score_candidate(best_cand)
+    for cand in candidates[1:]:
+        sc = _score_candidate(cand)
+        if sc > best_score:
+            best_score = sc
+            best_cand = cand
+    return best_cand
+
+
 def parse_voice_command(
     transcript: str,
     language: str,
@@ -1302,28 +1479,32 @@ def parse_voice_command(
     dues_by_card: Optional[Dict[int, ClientDueSummary]] = None,
     today_earnings: Optional[float] = None,
     voice_gender: str = "female",
+    alternatives: Optional[List[str]] = None,
 ) -> VoiceParseResponse:
     """
     Deterministic offline Indian-language & code-mix voice parser.
-    Supports query intent, spoken numbers/fractions, self-corrections, multi-intent splitting,
-    duplicate client disambiguation, noise gating, and localized spoken readback.
+    Supports N-Best ASR rescoring, ASR confusion repair, query intent, spoken numbers/fractions,
+    self-corrections, multi-intent splitting, duplicate client disambiguation, and localized readback.
     """
     api_key_set = bool(os.environ.get("GEMINI_API_KEY", "").strip())
     engine = "gemini" if api_key_set else "local"
     tpl = _get_templates(language)
 
-    if is_noise_or_empty(transcript):
+    selected_transcript = select_best_transcript(transcript, alternatives, cards)
+    repaired_transcript = repair_asr_confusions(selected_transcript)
+
+    if is_noise_or_empty(repaired_transcript):
         return VoiceParseResponse(
             status="noise_retry",
             intent="unclear_noise",
             readback_text=tpl["noise"],
             speech_text=READBACK_TEMPLATES["hi"]["noise"] if language == "hinglish" else tpl["noise"],
-            raw_transcript=transcript.strip(),
+            raw_transcript=selected_transcript.strip(),
             normalized_transcript="",
             engine=engine,
         )
 
-    normalized = normalize_indian_numbers(transcript)
+    normalized = normalize_indian_numbers(repaired_transcript)
     corrected, corrections = extract_self_corrections(normalized)
     lower = corrected.lower()
 

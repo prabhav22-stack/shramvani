@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Dict, List
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -261,7 +262,62 @@ def voice_parse(payload: VoiceParseRequest) -> VoiceParseResponse:
         dues_by_card=dues_map,
         today_earnings=_fetch_today_earnings(),
         voice_gender=payload.voice_gender,
+        alternatives=payload.alternatives,
     )
+
+
+@app.post("/api/voice/transcribe")
+async def transcribe_voice_audio(request: Request) -> Dict[str, object]:
+    """
+    Optional cloud audio transcription upgrade when GEMINI_API_KEY is configured.
+    Returns {available: false} gracefully in zero-API-key mode.
+    """
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not gemini_key:
+        return {"available": False, "transcript": ""}
+
+    try:
+        form = await request.form()
+        upload = form.get("file") or form.get("audio")
+        if upload is None or not hasattr(upload, "read"):
+            return {"available": True, "transcript": ""}
+        audio_bytes = await upload.read()
+        mime_type = getattr(upload, "content_type", None) or "audio/webm"
+        b64 = base64.b64encode(audio_bytes).decode("ascii")
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"gemini-2.0-flash:generateContent?key={gemini_key}"
+        )
+        body = {
+            "contents": [
+                {
+                    "parts": [
+                        {
+                            "text": (
+                                "Transcribe this Indian worker voice memo accurately "
+                                "(Hindi/Hinglish/regional + numbers). Output only the spoken transcript."
+                            )
+                        },
+                        {"inline_data": {"mime_type": mime_type, "data": b64}},
+                    ]
+                }
+            ]
+        }
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(url, json=body)
+            if resp.is_success:
+                data = resp.json()
+                text = (
+                    data.get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [{}])[0]
+                    .get("text", "")
+                    .strip()
+                )
+                return {"available": True, "transcript": text}
+    except Exception as exc:
+        logger.warning("Optional cloud audio transcribe failed: %s", exc)
+    return {"available": True, "transcript": ""}
 
 
 @app.get("/api/profile", response_model=WorkerProfileModel)

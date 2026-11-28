@@ -46,6 +46,7 @@ import {
   getTradeMeta,
   localizeLedgerNote,
 } from "../utils/format";
+import { AudioCoachingHint } from "../utils/audioMeter";
 import { TradeIcon } from "../utils/tradeIcons";
 
 interface LogTabProps {
@@ -59,8 +60,12 @@ interface LogTabProps {
   isOffline: boolean;
   micState?: MicState;
   isProcessing?: boolean;
+  confirmedText?: string;
   interimText?: string;
   silenceRemainingMs?: number;
+  silenceTotalMs?: number;
+  micLevels?: number[];
+  audioCoachingHint?: AudioCoachingHint;
   highlightSnapshot?: boolean;
   focusRepairSignal?: number;
   onQuickLogDay: (card: WorkCard) => void;
@@ -74,6 +79,7 @@ interface LogTabProps {
   onStopListening?: () => void;
   onCancelListening?: () => void;
   onRunPromptText?: (text: string) => void;
+  onReParseQuote?: (editedText: string) => void;
   onDeleteEntry?: (entryId: number) => Promise<void>;
   onNavigateTab: (tab: TabId) => void;
 }
@@ -92,8 +98,12 @@ export const LogTab: React.FC<LogTabProps> = ({
   isOffline,
   micState = "idle",
   isProcessing = false,
+  confirmedText = "",
   interimText = "",
   silenceRemainingMs = 3000,
+  silenceTotalMs = 3000,
+  micLevels = [0.22, 0.34, 0.45, 0.28, 0.52, 0.36, 0.26, 0.42, 0.3],
+  audioCoachingHint = null,
   highlightSnapshot = false,
   focusRepairSignal = 0,
   onQuickLogDay,
@@ -107,6 +117,7 @@ export const LogTab: React.FC<LogTabProps> = ({
   onStopListening,
   onCancelListening,
   onRunPromptText,
+  onReParseQuote,
   onDeleteEntry,
   onNavigateTab,
 }) => {
@@ -119,6 +130,8 @@ export const LogTab: React.FC<LogTabProps> = ({
   const [draftItems, setDraftItems] = useState<LedgerItemDraft[]>([]);
   const [draftCard, setDraftCard] = useState<WorkCardCreate | null>(null);
   const [editingDraft, setEditingDraft] = useState(false);
+  const [editingQuote, setEditingQuote] = useState(false);
+  const [quoteInput, setQuoteInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const repairContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -142,6 +155,8 @@ export const LogTab: React.FC<LogTabProps> = ({
     setDraftItems(pendingParse.items ? pendingParse.items.map((i) => ({ ...i })) : []);
     setDraftCard(pendingParse.work_card_draft ? { ...pendingParse.work_card_draft } : null);
     setEditingDraft(Boolean(pendingParse.uncertain_field));
+    setEditingQuote(false);
+    setQuoteInput(pendingParse.raw_transcript || pendingParse.normalized_transcript || "");
   }, [pendingParse]);
 
   const duesByCardId = useMemo(() => {
@@ -441,26 +456,63 @@ export const LogTab: React.FC<LogTabProps> = ({
           </div>
 
           <div className="min-h-[96px] flex items-center justify-center px-2">
-            <p className="text-[26px] sm:text-[28px] leading-snug font-semibold text-[#0F172A] tracking-tight break-words">
-              {interimText ? `“${interimText}”` : genderized(t.micListening)}
+            <p className="text-[26px] sm:text-[28px] leading-snug tracking-tight break-words">
+              {confirmedText || interimText ? (
+                <>
+                  {confirmedText && (
+                    <span className="font-semibold text-[#0F172A]">{confirmedText}</span>
+                  )}
+                  {confirmedText && interimText && " "}
+                  {interimText && (
+                    <span className="font-medium text-[#64748B]">{interimText}</span>
+                  )}
+                </>
+              ) : (
+                <span className="font-semibold text-[#64748B]">{genderized(t.micListening)}</span>
+              )}
               <span className="inline-block w-[2.5px] h-[26px] bg-[#0D9488] align-text-bottom ml-1 rounded-full animate-cursorBlink" />
             </p>
           </div>
 
+          {/* Live Microphone Waveform + Smart Coaching Hint */}
           <div className="space-y-2">
             <div className="flex items-center justify-center gap-1.5 h-11" aria-hidden="true">
-              {WAVE_DELAYS.map((delay, i) => (
-                <span
-                  key={i}
-                  className="w-[3.5px] rounded-full bg-[#0D9488] animate-soundWave"
-                  style={{ animationDelay: `${delay}s`, height: "12px" }}
-                />
-              ))}
+              {(micLevels.length === 9 ? micLevels : WAVE_DELAYS).map((val, i) => {
+                const pct =
+                  micLevels.length === 9
+                    ? Math.max(22, Math.min(100, Math.round(val * 100)))
+                    : 40;
+                return (
+                  <span
+                    key={i}
+                    className="w-[3.5px] rounded-full bg-[#0D9488] transition-[height] duration-75"
+                    style={{ height: `${pct}%` }}
+                  />
+                );
+              })}
             </div>
+
+            {audioCoachingHint && (
+              <div className="text-[11.5px] font-semibold text-[#0F766E] bg-[#F0FDFA] border border-[#99F6E4] rounded-full px-3 py-1 inline-block">
+                {audioCoachingHint === "whisper"
+                  ? language === "en"
+                    ? "Speak a little closer to the mic"
+                    : "माइक के थोड़ा पास बोलिए"
+                  : language === "en"
+                  ? "Noisy area — speak clearly or tap '+1 Day'"
+                  : "शोर ज़्यादा है — साफ बोलिए या '+1 दिन' दबाएं"}
+              </div>
+            )}
+
             <div className="h-1 w-full rounded-full bg-[#CCFBF1] overflow-hidden">
               <div
                 className="h-full bg-[#0D9488] transition-all duration-100"
-                style={{ width: `${Math.max(0, Math.min(100, (silenceRemainingMs / 3000) * 100))}%` }}
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(100, (silenceRemainingMs / Math.max(1000, silenceTotalMs)) * 100)
+                  )}%`,
+                }}
               />
             </div>
           </div>
@@ -725,10 +777,55 @@ export const LogTab: React.FC<LogTabProps> = ({
 
             {(pendingParse?.raw_transcript || pendingParse?.normalized_transcript) && (
               <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 text-[11.5px] text-[#475569] leading-snug">
-                <span className="font-bold text-[#64748B] mr-1">{t.heardQuoteLabel}:</span>
-                <span className="italic text-[#0F172A]">
-                  “{pendingParse.raw_transcript || pendingParse.normalized_transcript}”
-                </span>
+                {editingQuote && onReParseQuote ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!quoteInput.trim()) return;
+                      setEditingQuote(false);
+                      onReParseQuote(quoteInput.trim());
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      value={quoteInput}
+                      onChange={(e) => setQuoteInput(e.target.value)}
+                      className="flex-1 bg-white border border-[#1D4ED8] rounded-lg px-2 py-1 text-xs font-semibold text-[#0F172A] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1 rounded-lg bg-[#1D4ED8] text-white text-[10.5px] font-bold shrink-0"
+                    >
+                      {t.confirm}
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-bold text-[#64748B] mr-1">{t.heardQuoteLabel}:</span>
+                      <span className="italic text-[#0F172A]">
+                        “{pendingParse.raw_transcript || pendingParse.normalized_transcript}”
+                      </span>
+                    </div>
+                    {onReParseQuote && (
+                      <button
+                        type="button"
+                        aria-label={t.edit}
+                        onClick={() => {
+                          setQuoteInput(
+                            pendingParse.raw_transcript || pendingParse.normalized_transcript || ""
+                          );
+                          setEditingQuote(true);
+                        }}
+                        className="p-1 rounded-full hover:bg-[#E2E8F0]/70 text-[#64748B] hover:text-[#1D4ED8] shrink-0"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

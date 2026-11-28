@@ -390,3 +390,63 @@ def test_tts_persona_mapping():
     assert get_neural_voice_id("hinglish", "male") == "hi-IN-MadhurNeural"
     assert get_neural_voice_id("en", "male") == "en-IN-PrabhatNeural"
     assert len(VOICE_PERSONAS) == 10
+
+
+def test_nbest_rescoring_and_asr_repair(sample_cards):
+    # 1. N-Best rescoring prefers domain-correct alternative over non-domain mishearing
+    res = parse_voice_command(
+        "Ramesh ji ko 600 catchy diya",
+        "hinglish",
+        sample_cards,
+        alternatives=["Ramesh ji ko 600 kharchi diya"],
+    )
+    assert res.status == "parsed"
+    assert res.matched_card is not None and res.matched_card.client_name == "Ramesh ji"
+    assert any(i.entry_type == "advance" and i.amount == 600.0 for i in res.items)
+
+    # 2. Context-aware ASR confusion repair + multi-intent + self-correction
+    rep = parse_voice_command(
+        "Aaj Ramesh ji ke yahan dead din kaam, 500 nahi 600 catchy liya, aur 280 ka salmon kharida",
+        "hinglish",
+        sample_cards,
+    )
+    assert rep.status == "parsed"
+    assert len(rep.items) == 3
+    earning = next(i for i in rep.items if i.entry_type == "earning")
+    advance = next(i for i in rep.items if i.entry_type == "advance")
+    parts = next(i for i in rep.items if i.entry_type == "parts")
+    assert earning.days == 1.5
+    assert earning.amount == 975.0
+    assert advance.amount == 600.0
+    assert parts.amount == 280.0
+    assert len(rep.corrections) == 1
+    assert rep.corrections[0].original == 500.0
+    assert rep.corrections[0].corrected == 600.0
+
+    # 3. Native Devanagari digits + Devanagari spoken Hindi
+    dev_digits = parse_voice_command(
+        "रमेश जी के यहाँ डेढ़ दिन काम और ५०० नहीं ६०० खर्ची लिया",
+        "hi",
+        sample_cards,
+    )
+    assert dev_digits.status == "parsed"
+    assert dev_digits.matched_card is not None
+    assert dev_digits.matched_card.client_name == "Ramesh ji"
+    assert any(i.entry_type == "advance" and i.amount == 600.0 for i in dev_digits.items)
+
+    # 4. Fuzzy phonetic client matching + Devanagari disambiguation
+    fuzzy = parse_voice_command("Ramish ji ke yahan 400 advance liya", "hinglish", sample_cards)
+    assert fuzzy.status == "parsed"
+    assert fuzzy.matched_card is not None and fuzzy.matched_card.client_name == "Ramesh ji"
+
+    dis = parse_voice_command("शर्मा जी के यहाँ 500 काम", "hi", sample_cards)
+    assert dis.status == "needs_disambiguation"
+    assert len(dis.candidates) == 2
+
+    # 5. Indian compound fractions
+    from parser import normalize_indian_numbers
+
+    assert normalize_indian_numbers("सवा सौ") == "125"
+    assert normalize_indian_numbers("डेढ़ हज़ार") == "1500"
+    assert normalize_indian_numbers("ढाई सौ") == "250"
+    assert normalize_indian_numbers("पौने दो हज़ार") == "1750"

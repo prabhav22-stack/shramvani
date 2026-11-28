@@ -16,7 +16,7 @@ export const LANGUAGES: LanguageOption[] = [
     nativeName: "Hinglish",
     englishName: "Hindi + English Mix",
     shortLabel: "Hinglish",
-    sttLocale: "en-IN",
+    sttLocale: "hi-IN",
     ttsLocale: "hi-IN",
     voiceAliases: ["hinglish", "hindi english", "mix"],
   },

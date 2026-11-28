@@ -58,6 +58,7 @@ export const api = {
 
   parseVoice: (payload: {
     transcript: string;
+    alternatives?: string[];
     language: string;
     active_tab: string;
     voice_gender?: "female" | "male";

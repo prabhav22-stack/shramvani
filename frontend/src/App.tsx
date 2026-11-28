@@ -279,17 +279,21 @@ export default function App() {
     [audioMuted, refreshData, showToast, t.entrySavedMsg, triggerSnapshotHighlight]
   );
 
-  const processTranscriptRef = useRef<(text: string, overrideTab?: TabId) => Promise<void>>(
-    async () => {}
-  );
+  const processTranscriptRef = useRef<
+    (text: string, overrideTab?: TabId, alternatives?: string[]) => Promise<void>
+  >(async () => {});
 
   const {
     isListening,
     isSpeaking,
+    confirmedText,
     interimText,
     lastSpokenText,
     voiceSource,
     silenceRemainingMs,
+    silenceTotalMs,
+    micLevels,
+    audioCoachingHint,
     startListening,
     stopListening,
     abortListening,
@@ -301,15 +305,17 @@ export default function App() {
     language: activeLanguage,
     voiceGender: activeGender,
     voiceSpeed: activeSpeed,
-    silenceTimeoutMs: 3000,
+    silenceTimeoutMs: 2600,
     muted: audioMuted,
     offline: isOffline,
-    onTranscriptFinal: (transcript) => {
-      processTranscriptRef.current(transcript, undefined);
+    onTranscriptFinal: (transcript, alternatives) => {
+      processTranscriptRef.current(transcript, undefined, alternatives);
     },
-    onSpeechError: (msg) => {
-      if (msg === "__MIC_UNSUPPORTED__") {
+    onSpeechError: (msg, openKeyboard) => {
+      if (openKeyboard || msg === "__MIC_UNSUPPORTED__") {
         setOpenTypeBarSignal((s) => s + 1);
+      }
+      if (msg === "__MIC_UNSUPPORTED__") {
         showToast(t.micUnsupportedMsg, "info");
       } else {
         showToast(msg, "info");
@@ -342,7 +348,7 @@ export default function App() {
   }, []);
 
   const processTranscript = useCallback(
-    async (transcript: string, overrideTab?: TabId) => {
+    async (transcript: string, overrideTab?: TabId, alternatives?: string[]) => {
       const clean = transcript.trim();
       const lower = clean.toLowerCase();
       const targetTab = overrideTab || activeTab;
@@ -399,6 +405,7 @@ export default function App() {
       try {
         const res = await api.parseVoice({
           transcript: clean,
+          alternatives,
           language: activeLanguage,
           active_tab: targetTab,
           voice_gender: activeGender,
@@ -795,8 +802,12 @@ export default function App() {
                   isOffline={isOffline}
                   micState={micState}
                   isProcessing={isProcessing}
+                  confirmedText={confirmedText}
                   interimText={simulatedListening ? simulatedText : interimText}
                   silenceRemainingMs={silenceRemainingMs}
+                  silenceTotalMs={silenceTotalMs}
+                  micLevels={micLevels}
+                  audioCoachingHint={audioCoachingHint}
                   highlightSnapshot={snapshotHighlight}
                   focusRepairSignal={focusRepairSignal}
                   onQuickLogDay={handleQuickLogDay}
@@ -816,6 +827,7 @@ export default function App() {
                   onStopListening={stopListening}
                   onCancelListening={abortListening}
                   onRunPromptText={(txt) => processTranscript(txt, "log")}
+                  onReParseQuote={(edited) => processTranscript(edited, "log")}
                   onDeleteEntry={handleDeleteLedgerEntry}
                   onNavigateTab={setActiveTab}
                 />
@@ -851,9 +863,13 @@ export default function App() {
               voiceGender={activeGender}
               activeTab={activeTab}
               micState={micState}
-              interimText={simulatedListening ? simulatedText : interimText}
+              interimText={
+                simulatedListening
+                  ? simulatedText
+                  : [confirmedText, interimText].filter(Boolean).join(" ")
+              }
               silenceRemainingMs={silenceRemainingMs}
-              silenceTotalMs={3000}
+              silenceTotalMs={silenceTotalMs}
               lastSpokenText={lastSpokenText}
               audioMuted={audioMuted}
               pendingDuesCount={pendingDuesCount}
