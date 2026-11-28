@@ -580,8 +580,17 @@ export default function App() {
     return alert;
   };
 
-  const handleAnalyzeBankImage = async (file: File, question?: string) => {
-    const alert = await api.analyzeBankImage(file, activeLanguage, question, activeGender);
+  const handleAnalyzeBankImage = async (payload: {
+    image_base64: string;
+    mime_type: string;
+    extracted_text?: string;
+    question?: string;
+  }) => {
+    const alert = await api.analyzeBankImage({
+      ...payload,
+      language: activeLanguage,
+      voice_gender: activeGender,
+    });
     if (alert.category !== "not_bank" && alert.category !== "unreadable") {
       await refreshData();
     }

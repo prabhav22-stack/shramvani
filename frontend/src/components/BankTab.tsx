@@ -16,13 +16,23 @@ import {
 import { TRANSLATIONS } from "../i18n/translations";
 import { BankAlert, LanguageCode } from "../types";
 import { formatINR, formatRelativeDateTime } from "../utils/format";
+import {
+  blobToBase64,
+  extractTextFromScreenshot,
+  prewarmOcrWorker,
+} from "../utils/ocr";
 
 interface BankTabProps {
   language: LanguageCode;
   alerts: BankAlert[];
   isOffline?: boolean;
   onAnalyzeSms: (smsText: string, question?: string) => Promise<BankAlert>;
-  onAnalyzeImage: (file: File, question?: string) => Promise<BankAlert>;
+  onAnalyzeImage: (payload: {
+    image_base64: string;
+    mime_type: string;
+    extracted_text?: string;
+    question?: string;
+  }) => Promise<BankAlert>;
   onMarkPaidFromMatch: (cardId: number, amount: number, clientName: string) => Promise<void>;
   onSpeak: (text: string, opts?: { urgent?: boolean }) => void;
 }
@@ -72,6 +82,10 @@ export const BankTab: React.FC<BankTabProps> = ({
   const [alertAmtOverrides, setAlertAmtOverrides] = useState<Record<number, number>>({});
   const [editingAlertId, setEditingAlertId] = useState<number | null>(null);
   const [editingAlertDraft, setEditingAlertDraft] = useState("");
+
+  useEffect(() => {
+    prewarmOcrWorker().catch(() => {});
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -126,7 +140,21 @@ export const BankTab: React.FC<BankTabProps> = ({
     setNoticeMsg(null);
     setChecking(true);
     try {
-      const alert = await onAnalyzeImage(file, question.trim() || undefined);
+      const [{ text, confidence }, dataUrl] = await Promise.all([
+        extractTextFromScreenshot(file),
+        blobToBase64(file),
+      ]);
+      if (confidence < 35 || text.trim().length < 12) {
+        setNoticeMsg(t.ocrRetryMsg);
+        onSpeak(t.ocrRetryMsg);
+        return;
+      }
+      const alert = await onAnalyzeImage({
+        image_base64: dataUrl,
+        mime_type: file.type || "image/png",
+        extracted_text: text,
+        question: question.trim() || undefined,
+      });
       if (alert.category === "not_bank" || alert.category === "unreadable") {
         setNoticeMsg(alert.plain_summary);
       }

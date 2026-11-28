@@ -89,28 +89,18 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  analyzeBankImage: async (
-    file: File | Blob,
-    language: string,
-    question?: string,
-    voiceGender: "female" | "male" = "female"
-  ): Promise<BankAlert> => {
-    const form = new FormData();
-    form.append("file", file, file instanceof File ? file.name : "screenshot.png");
-    form.append("language", language);
-    form.append("question", question || "");
-    form.append("voice_gender", voiceGender);
-
-    const res = await fetch("/api/bank/analyze-image", {
+  analyzeBankImage: (payload: {
+    image_base64: string;
+    mime_type: string;
+    extracted_text?: string;
+    question?: string;
+    language: string;
+    voice_gender?: "female" | "male";
+  }) =>
+    request<BankAlert>("/api/bank/analyze-image", {
       method: "POST",
-      body: form,
-    });
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(errText || `HTTP ${res.status}`);
-    }
-    return res.json() as Promise<BankAlert>;
-  },
+      body: JSON.stringify(payload),
+    }),
 
   resetDemo: () =>
     request<{ ok: boolean; message: string }>("/api/demo/reset", {
