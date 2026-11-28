@@ -51,8 +51,8 @@ def prepare_for_speech(text: str, language: str) -> str:
     cur_word = CURRENCY_WORD.get(language, "rupees")
     # Remove Indian commas inside digits e.g. 1,830 -> 1830
     out = re.sub(r"(?<=\d),(?=\d)", "", out)
-    # Convert +₹1200 / -₹200 / ₹1200 into natural spoken currency
-    out = re.sub(r"[+-]?\s*₹\s*(\d+(?:\.\d+)?)", rf" \1 {cur_word} ", out)
+    # Convert +₹1200 / -₹200 / ₹1200 into natural spoken currency with brief surrounding pauses
+    out = re.sub(r"[+-]?\s*₹\s*(\d+(?:\.\d+)?)", rf", \1 {cur_word}, ", out)
 
     if language == "hi":
         out = re.sub(r"\b1\.5\s*(?:din|day|दिन)\b", "डेढ़ दिन", out, flags=re.IGNORECASE)
@@ -82,7 +82,10 @@ def prepare_for_speech(text: str, language: str) -> str:
         out = re.sub(r"\bMAB\b", "minimum balance", out, flags=re.IGNORECASE)
         out = re.sub(r"\bSMS\b", "S M S", out, flags=re.IGNORECASE)
 
-    return re.sub(r"\s+", " ", out).strip()
+    # Clean duplicate commas/spaces and trim leading/trailing punctuation pauses
+    out = re.sub(r"\s*,\s*(?:,\s*)+", ", ", out)
+    out = re.sub(r"\s+", " ", out).strip(" ,")
+    return out
 
 
 async def _run_edge_tts(text: str, voice: str, rate: str, pitch: str) -> bytes:
@@ -109,7 +112,7 @@ async def synthesize_speech(text: str, language: str = "hinglish", urgent: bool 
         return _TTS_CACHE[cache_key]
 
     voice = VOICE_MAP.get(language, "hi-IN-SwaraNeural")
-    rate = "-2%" if urgent else "+0%"
+    rate = "-12%"
     pitch = "+0Hz"
 
     try:

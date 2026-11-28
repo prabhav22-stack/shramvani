@@ -1,9 +1,21 @@
-import React, { useState } from "react";
-import { CheckCircle2, Mic, MicOff, Volume2 } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { CheckCircle2, MapPin, Mic, MicOff, Volume2 } from "lucide-react";
 import { LANGUAGES, TRANSLATIONS } from "../i18n/translations";
 import { useVoice } from "../hooks/useVoice";
 import { LanguageCode } from "../types";
-import { ShramVaniMark } from "./ShramVaniMark";
+import { unlockAudioContext } from "../utils/earcons";
+import {
+  detectLanguagesByCoords,
+  LANGUAGE_PREVIEW_SPEECH,
+  matchLanguageOrCity,
+  REGION_QUICK_PILLS,
+} from "../utils/localeDetect";
+
+const ROTATING_PROMPTS = [
+  "Apni bhasha ya shehar bolein…",
+  "अपनी भाषा या शहर बोलें…",
+  "Speak your language or city…",
+];
 
 interface LanguageScreenProps {
   currentLanguage: LanguageCode | null;
@@ -16,77 +28,200 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
   offline = false,
   onSelectLanguage,
 }) => {
+  const [promptIdx, setPromptIdx] = useState(0);
   const [voiceHint, setVoiceHint] = useState<string>("");
   const [previewingCode, setPreviewingCode] = useState<LanguageCode | null>(null);
+  const [recommendedLangs, setRecommendedLangs] = useState<LanguageCode[]>([]);
+  const [activeRegionId, setActiveRegionId] = useState<string | null>(null);
+  const [locating, setLocating] = useState(false);
 
-  const matchSpokenLanguage = (spoken: string): LanguageCode | null => {
-    const clean = spoken.toLowerCase().trim();
-    if (!clean) return null;
-    for (const lang of LANGUAGES) {
-      if (lang.voiceAliases.some((alias) => clean.includes(alias.toLowerCase()))) {
-        return lang.code;
-      }
-      if (
-        clean.includes(lang.englishName.toLowerCase()) ||
-        clean.includes(lang.nativeName.toLowerCase())
-      ) {
-        return lang.code;
-      }
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setPromptIdx((i) => (i + 1) % ROTATING_PROMPTS.length);
+    }, 2800);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const { isListening, isSpeaking, interimText, unlockAudio, startListening, stopListening, speak } =
+    useVoice({
+      language: currentLanguage || "hi",
+      silenceTimeoutMs: 3200,
+      offline,
+      onTranscriptFinal: (transcript) => {
+        if (!transcript) {
+          setVoiceHint("Could not catch that — tap any language card below.");
+          return;
+        }
+        const matched = matchLanguageOrCity(transcript);
+        if (matched) {
+          setVoiceHint("");
+          unlockAudioContext();
+          unlockAudio();
+          onSelectLanguage(matched, true);
+        } else {
+          setVoiceHint(`"${transcript}" — try "Patna", "Chennai", "Pune", or tap a card.`);
+        }
+      },
+      onSpeechError: (msg) => {
+        setVoiceHint(
+          msg === "__MIC_UNSUPPORTED__"
+            ? "Voice mic unavailable here — tap any language card below."
+            : msg
+        );
+      },
+    });
+
+  const handleHeroMicTap = () => {
+    unlockAudioContext();
+    unlockAudio();
+    if (isListening) {
+      stopListening();
+    } else {
+      setVoiceHint("");
+      startListening();
     }
-    return null;
   };
-
-  const { isListening, isSpeaking, interimText, startListening, stopListening, speak } = useVoice({
-    language: currentLanguage || "en",
-    silenceTimeoutMs: 3000,
-    offline,
-    onTranscriptFinal: (transcript) => {
-      if (!transcript) {
-        setVoiceHint("Could not hear a language name. Tap any card above!");
-        return;
-      }
-      const matched = matchSpokenLanguage(transcript);
-      if (matched) {
-        setVoiceHint(`Selected: ${matched}`);
-        onSelectLanguage(matched, true);
-      } else {
-        setVoiceHint(`Heard "${transcript}" — say Hindi, Tamil, Marathi, etc., or tap a card.`);
-      }
-    },
-    onSpeechError: (msg) => setVoiceHint(msg),
-  });
 
   const handlePreviewVoice = (e: React.MouseEvent, code: LanguageCode) => {
     e.stopPropagation();
+    unlockAudioContext();
+    unlockAudio();
     setPreviewingCode(code);
-    speak(TRANSLATIONS[code].welcomeGreeting, code);
+    speak(LANGUAGE_PREVIEW_SPEECH[code] || TRANSLATIONS[code].welcomeGreeting, code);
   };
 
-  const activeT = TRANSLATIONS[currentLanguage || "hi"];
+  const handleDetectArea = () => {
+    if (!("geolocation" in navigator)) {
+      setVoiceHint("GPS unavailable — choose a region chip instead.");
+      return;
+    }
+    setLocating(true);
+    setActiveRegionId("gps");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const recs = detectLanguagesByCoords(pos.coords.latitude, pos.coords.longitude);
+        setRecommendedLangs(recs);
+        setLocating(false);
+        setVoiceHint("");
+      },
+      () => {
+        setLocating(false);
+        setActiveRegionId(null);
+        setVoiceHint("Location permission skipped — tap a quick region or language card.");
+      },
+      { timeout: 6000, maximumAge: 60000 }
+    );
+  };
+
+  const handleRegionChip = (pillId: string, langs: LanguageCode[]) => {
+    if (activeRegionId === pillId) {
+      setActiveRegionId(null);
+      setRecommendedLangs([]);
+      return;
+    }
+    setActiveRegionId(pillId);
+    setRecommendedLangs(langs);
+    setVoiceHint("");
+  };
+
+  const orderedLanguages = useMemo(() => {
+    if (recommendedLangs.length === 0) return LANGUAGES;
+    const recSet = new Set(recommendedLangs);
+    const prioritized = recommendedLangs
+      .map((code) => LANGUAGES.find((l) => l.code === code))
+      .filter((x): x is (typeof LANGUAGES)[number] => Boolean(x));
+    const rest = LANGUAGES.filter((l) => !recSet.has(l.code));
+    return [...prioritized, ...rest];
+  }, [recommendedLangs]);
+
+  const activeT = TRANSLATIONS[currentLanguage || "hinglish"];
 
   return (
     <div className="flex flex-col h-full bg-[#F8FAFC] relative overflow-hidden">
-      {/* Light Clean Header */}
-      <div className="shrink-0 bg-[#F8FAFC] border-b border-[#E2E8F0] px-5 pt-5 pb-3.5 text-center">
-        <div className="flex justify-center mb-1.5">
-          <ShramVaniMark size="md" />
-        </div>
-        <h1 className="text-[19px] font-extrabold tracking-tight text-[#0F172A] leading-tight">
-          ShramVani
-        </h1>
-        <p className="text-[13px] font-bold text-[#1D4ED8] mt-0.5 leading-snug">
-          अपनी भाषा चुनें <span className="text-[#CBD5E1] mx-1">/</span> Choose your language
-        </p>
-        <p className="text-[11px] text-[#64748B] mt-0.5 leading-snug">
-          बोलकर काम, दिहाड़ी और हिसाब लिखें • {activeT.brandTagline}
-        </p>
-      </div>
+      <div className="flex-1 overflow-y-auto px-4 pt-6 pb-6 space-y-5">
+        {/* Brand Header */}
+        <header className="text-center space-y-1">
+          <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#1D4ED8]">
+            ShramVani
+          </div>
+          <h1 className="text-[20px] font-bold text-[#0F172A] tracking-tight leading-snug">
+            {ROTATING_PROMPTS[promptIdx]}
+          </h1>
+        </header>
 
-      {/* 2-Column Language Tiles */}
-      <div className="flex-1 overflow-y-auto px-4 py-3">
-        <div className="grid grid-cols-2 gap-2.5">
-          {LANGUAGES.map((lang) => {
+        {/* Hero Top — Gently Pulsing Voice-First Language & City Mic */}
+        <section className="flex flex-col items-center space-y-3">
+          <div className="relative w-[88px] h-[88px] flex items-center justify-center">
+            <span
+              className={`absolute inset-0 rounded-full pointer-events-none ${
+                isListening
+                  ? "bg-[#0D9488]/20 animate-activePulse"
+                  : "bg-[#1D4ED8]/12 animate-idleBreath"
+              }`}
+            />
+            <button
+              type="button"
+              onClick={handleHeroMicTap}
+              aria-label="Speak your language or city"
+              className={`relative z-10 w-[72px] h-[72px] rounded-full flex items-center justify-center border-2 border-white transition-all active:scale-95 ${
+                isListening
+                  ? "bg-[#0D9488] text-white scale-105"
+                  : "bg-[#1D4ED8] hover:bg-[#1E40AF] text-white"
+              }`}
+            >
+              {isListening ? <MicOff className="w-7 h-7" /> : <Mic className="w-7 h-7" />}
+            </button>
+          </div>
+
+          {(interimText || voiceHint) && (
+            <div className="w-full max-w-[340px] px-3.5 py-2 rounded-xl bg-white border border-[#E2E8F0] text-[13px] font-medium text-[#0F172A] text-center">
+              {interimText ? `“${interimText}”` : voiceHint}
+            </div>
+          )}
+        </section>
+
+        {/* Optional Zero-Auto-Popup Area Shortcut + Compact Region Pills */}
+        <section className="space-y-2">
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleDetectArea}
+              disabled={locating}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-semibold border transition-colors ${
+                activeRegionId === "gps"
+                  ? "bg-[#EFF6FF] border-[#1D4ED8] text-[#1D4ED8]"
+                  : "bg-white border-[#E2E8F0] text-[#475569] hover:border-[#1D4ED8]/50"
+              }`}
+            >
+              <MapPin className="w-3.5 h-3.5 text-[#1D4ED8]" />
+              <span>{locating ? "..." : activeT.detectMyAreaBtn}</span>
+            </button>
+
+            {REGION_QUICK_PILLS.map((pill) => {
+              const active = activeRegionId === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => handleRegionChip(pill.id, pill.languages)}
+                  className={`px-2.5 py-1.5 rounded-full text-[11.5px] font-semibold border transition-colors ${
+                    active
+                      ? "bg-[#EFF6FF] border-[#1D4ED8] text-[#1D4ED8]"
+                      : "bg-white border-[#E2E8F0] text-[#64748B] hover:text-[#0F172A]"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 2-Column Native-Script Grid with Corner Audio Preview */}
+        <section className="grid grid-cols-2 gap-3">
+          {orderedLanguages.map((lang) => {
             const isSelected = currentLanguage === lang.code;
+            const isRecommended = recommendedLangs.includes(lang.code);
             const isPreviewing = isSpeaking && previewingCode === lang.code;
 
             return (
@@ -94,40 +229,53 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
                 key={lang.code}
                 role="button"
                 tabIndex={0}
-                onClick={() => onSelectLanguage(lang.code, true)}
+                onClick={() => {
+                  unlockAudioContext();
+                  unlockAudio();
+                  onSelectLanguage(lang.code, true);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
+                    unlockAudioContext();
+                    unlockAudio();
                     onSelectLanguage(lang.code, true);
                   }
                 }}
-                className={`min-h-[60px] rounded-[16px] px-3 py-2.5 flex items-center justify-between text-left transition-all cursor-pointer border active:scale-[0.98] shadow-[0_2px_8px_rgba(15,23,42,0.03)] ${
+                className={`relative min-h-[68px] rounded-[16px] px-3.5 py-3 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer border active:scale-[0.98] ${
                   isSelected
-                    ? "border-[#1D4ED8] bg-[#EFF6FF] ring-2 ring-[#1D4ED8]/20"
+                    ? "border-[#1D4ED8] bg-[#EFF6FF]"
+                    : isRecommended
+                    ? "border-[#99F6E4] bg-white hover:border-[#0D9488]"
                     : "border-[#E2E8F0] bg-white hover:border-[#1D4ED8]/50"
                 }`}
               >
-                <div className="min-w-0 pr-1 flex-1">
-                  <div className="flex items-center gap-1">
-                    <span className="text-[15px] font-bold leading-snug text-[#0F172A] truncate">
+                <div className="min-w-0 flex-1">
+                  {isRecommended && (
+                    <div className="text-[10px] font-bold text-[#0D9488] leading-tight mb-0.5 truncate">
+                      {activeT.recommendedAreaTag}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[16px] font-semibold leading-snug text-[#0F172A] truncate">
                       {lang.nativeName}
                     </span>
                     {isSelected && (
                       <CheckCircle2 className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />
                     )}
                   </div>
-                  <div className="text-[11px] font-medium text-[#64748B] truncate">
+                  <div className="text-[12px] text-[#64748B] truncate mt-0.5">
                     {lang.englishName}
                   </div>
                 </div>
 
                 <button
                   type="button"
-                  aria-label={`Listen greeting in ${lang.englishName}`}
+                  aria-label={`Listen preview in ${lang.englishName}`}
                   onClick={(e) => handlePreviewVoice(e, lang.code)}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                     isPreviewing
-                      ? "bg-[#0D9488] text-white ring-4 ring-[#0D9488]/25 animate-pulse"
+                      ? "bg-[#0D9488] text-white animate-pulse"
                       : "bg-[#F1F5F9] hover:bg-[#EFF6FF] text-[#475569] hover:text-[#1D4ED8]"
                   }`}
                 >
@@ -136,44 +284,7 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
               </div>
             );
           })}
-        </div>
-      </div>
-
-      {/* Pinned Trust-Blue / Teal Voice Selection Bar */}
-      <div className="shrink-0 bg-[#F8FAFC] border-t border-[#E2E8F0] px-4 py-3">
-        {(interimText || voiceHint) && (
-          <div className="mb-2 px-3 py-2 rounded-xl bg-[#0F172A] text-white text-xs font-semibold text-center animate-slideUp">
-            {interimText ? `"${interimText}"` : voiceHint}
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={() => (isListening ? stopListening() : startListening())}
-          className={`w-full h-[50px] px-5 rounded-[14px] font-bold text-sm flex items-center justify-center gap-2.5 transition-all active:scale-[0.99] ${
-            isListening
-              ? "bg-[#0D9488] text-white shadow-[0_10px_24px_rgba(13,148,136,0.34)]"
-              : "bg-[#1D4ED8] hover:bg-[#1E40AF] text-white shadow-[0_10px_24px_rgba(29,78,216,0.28)]"
-          }`}
-        >
-          {isListening ? (
-            <>
-              <div className="flex items-center gap-1 h-5">
-                <span className="w-1 h-3 bg-white rounded-full animate-wave1" />
-                <span className="w-1 h-5 bg-white rounded-full animate-wave2" />
-                <span className="w-1 h-4 bg-white rounded-full animate-wave3" />
-                <span className="w-1 h-5 bg-white rounded-full animate-wave4" />
-              </div>
-              <span className="truncate">Listening... Say "Hindi", "Tamil", "Marathi"...</span>
-              <MicOff className="w-4 h-4 shrink-0 opacity-90" />
-            </>
-          ) : (
-            <>
-              <Mic className="w-4.5 h-4.5 shrink-0" />
-              <span className="truncate">{activeT.speakLanguageBtn}</span>
-            </>
-          )}
-        </button>
+        </section>
       </div>
     </div>
   );

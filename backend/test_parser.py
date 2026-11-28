@@ -205,6 +205,9 @@ def test_tts_preprocessor():
     assert "1830 रुपये" in cleaned
     assert "यूपीआई" in cleaned
 
+    paused = prepare_for_speech("Sharma ji ₹2,400 baaki hain", "hinglish")
+    assert "Sharma ji, 2400 rupaye, baaki hain" == paused
+
 
 def test_non_bank_screenshot_rejection_and_strict_amount():
     from bank_analyzer import extract_amount

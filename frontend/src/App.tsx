@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Info, RotateCcw, X } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CheckCircle2, Info, RotateCcw } from "lucide-react";
 import { api } from "./api";
 import { BankTab } from "./components/BankTab";
 import { DemoDrawer, DemoScenario } from "./components/DemoDrawer";
@@ -8,7 +8,6 @@ import { LanguageScreen } from "./components/LanguageScreen";
 import { LogTab } from "./components/LogTab";
 import { MicDock } from "./components/MicDock";
 import { TopBar } from "./components/TopBar";
-import { WelcomeScreen } from "./components/WelcomeScreen";
 import { useVoice } from "./hooks/useVoice";
 import { TRANSLATIONS } from "./i18n/translations";
 import {
@@ -33,7 +32,6 @@ const LS_LANGUAGE_KEY = "shramvani_language";
 const LS_OFFLINE_QUEUE_KEY = "shramvani_offline_queue";
 const LS_PROFILE_KEY = "shramvani_worker_profile";
 const LS_MUTED_KEY = "shramvani_audio_muted";
-const LS_LARGE_TEXT_KEY = "shramvani_large_text";
 
 const SPOKEN_CONFIRM_WORDS = [
   "haan",
@@ -71,8 +69,8 @@ export default function App() {
     const raw = localStorage.getItem(LS_LANGUAGE_KEY);
     return (raw as LanguageCode) || null;
   });
-  const [showWelcomeScreen, setShowWelcomeScreen] = useState<boolean>(true);
-  const [showLanguageScreen, setShowLanguageScreen] = useState<boolean>(false);
+  // Screen 1 loads cleanly first with zero auto GPS popup & immediate 1-tap or voice entry
+  const [showLanguageScreen, setShowLanguageScreen] = useState<boolean>(true);
 
   const activeLanguage: LanguageCode = savedLang || "hinglish";
   const t = TRANSLATIONS[activeLanguage];
@@ -84,27 +82,24 @@ export default function App() {
     } catch {
       // ignore
     }
-    return { name: "", trade: "Karigar", upiId: "shramvani@upi" };
+    return { name: "", trade: "Karigar", upiId: "rajesh@upi" };
   });
-  const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [profileDraft, setProfileDraft] = useState<WorkerProfile>(workerProfile);
 
   const [audioMuted, setAudioMuted] = useState<boolean>(() => {
     return localStorage.getItem(LS_MUTED_KEY) === "true";
-  });
-  const [largeText, setLargeText] = useState<boolean>(() => {
-    return localStorage.getItem(LS_LARGE_TEXT_KEY) === "true";
   });
 
   const [activeTab, setActiveTab] = useState<TabId>("log");
   const [isOffline, setIsOffline] = useState(false);
   const [snapshotHighlight, setSnapshotHighlight] = useState(false);
   const [openTypeBarSignal, setOpenTypeBarSignal] = useState(0);
+  const consecutiveSpeechFailsRef = useRef<number>(0);
 
   const triggerSnapshotHighlight = useCallback(() => {
     setSnapshotHighlight(true);
     window.setTimeout(() => setSnapshotHighlight(false), 950);
   }, []);
+
   const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedTranscript[]>(() => {
     try {
       const raw = localStorage.getItem(LS_OFFLINE_QUEUE_KEY);
@@ -121,13 +116,13 @@ export default function App() {
   const [bankAlerts, setBankAlerts] = useState<BankAlert[]>([]);
 
   const [pendingParse, setPendingParse] = useState<VoiceParseResponse | null>(null);
-  const pendingParseRef = React.useRef<VoiceParseResponse | null>(null);
+  const pendingParseRef = useRef<VoiceParseResponse | null>(null);
   useEffect(() => {
     pendingParseRef.current = pendingParse;
   }, [pendingParse]);
 
   const [isAutoConfirmListening, setIsAutoConfirmListening] = useState(false);
-  const autoConfirmActiveRef = React.useRef<boolean>(false);
+  const autoConfirmActiveRef = useRef<boolean>(false);
   const [focusRepairSignal, setFocusRepairSignal] = useState(0);
   const [simulatedListening, setSimulatedListening] = useState(false);
   const [simulatedText, setSimulatedText] = useState("");
@@ -214,12 +209,6 @@ export default function App() {
     [audioMuted]
   );
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await handleSaveWorkerProfile(profileDraft);
-    setProfileModalOpen(false);
-  };
-
   const handleUndoToast = async () => {
     if (!toast?.undoData) return;
     const { entryIds, cardIdCreated } = toast.undoData;
@@ -242,7 +231,7 @@ export default function App() {
     [audioMuted, refreshData, showToast, t.entrySavedMsg, triggerSnapshotHighlight]
   );
 
-  const processTranscriptRef = React.useRef<
+  const processTranscriptRef = useRef<
     (text: string, overrideTab?: TabId, fromAutoConfirm?: boolean) => Promise<void>
   >(async () => {});
 
@@ -271,8 +260,15 @@ export default function App() {
       autoConfirmActiveRef.current = false;
       setIsAutoConfirmListening(false);
       if (wasAutoConfirm && !transcript.trim()) {
-        // Silence after auto-listen window: keep Confirmation Card visible calmly
         return;
+      }
+      if (!transcript.trim()) {
+        consecutiveSpeechFailsRef.current += 1;
+        if (consecutiveSpeechFailsRef.current >= 2) {
+          setOpenTypeBarSignal((s) => s + 1);
+        }
+      } else {
+        consecutiveSpeechFailsRef.current = 0;
       }
       processTranscriptRef.current(transcript, undefined, wasAutoConfirm);
     },
@@ -283,6 +279,10 @@ export default function App() {
         setOpenTypeBarSignal((s) => s + 1);
         showToast(t.micUnsupportedMsg, "info");
       } else {
+        consecutiveSpeechFailsRef.current += 1;
+        if (consecutiveSpeechFailsRef.current >= 2) {
+          setOpenTypeBarSignal((s) => s + 1);
+        }
         showToast(msg, "info");
       }
     },
@@ -305,21 +305,12 @@ export default function App() {
     });
   }, [stopSpeaking]);
 
-  const handleToggleLargeText = useCallback(() => {
-    setLargeText((prev) => {
-      const next = !prev;
-      localStorage.setItem(LS_LARGE_TEXT_KEY, String(next));
-      return next;
-    });
-  }, []);
-
   const processTranscript = useCallback(
     async (transcript: string, overrideTab?: TabId, fromAutoConfirm = false) => {
       const clean = transcript.trim();
       const lower = clean.toLowerCase();
       const targetTab = overrideTab || activeTab;
 
-      // Multi-language spoken confirmation or rejection/edit
       if (pendingParse && pendingParse.status === "parsed" && clean) {
         const isConfirm = SPOKEN_CONFIRM_WORDS.some(
           (w) => lower === w || lower.startsWith(w + " ") || clean === w
@@ -327,9 +318,7 @@ export default function App() {
         if (isConfirm) {
           await handleConfirmLedger(pendingParse.items, pendingParse.work_card_draft);
           speak(
-            activeLanguage === "hi"
-              ? "जी, हिसाब पक्का सेव हो गया।"
-              : activeLanguage === "en"
+            activeLanguage === "en"
               ? "Saved to your ledger!"
               : "जी, हिसाब पक्का सेव हो गया।"
           );
@@ -348,13 +337,7 @@ export default function App() {
             );
           } else {
             setPendingParse(null);
-            speak(
-              activeLanguage === "hi"
-                ? "ठीक है जी, रद्द कर दिया।"
-                : activeLanguage === "en"
-                ? "Okay, cancelled."
-                : "ठीक है जी, रद्द कर दिया।"
-            );
+            speak(activeLanguage === "en" ? "Okay, cancelled." : "ठीक है जी, रद्द कर दिया।");
           }
           return;
         }
@@ -379,11 +362,9 @@ export default function App() {
         setOfflineQueue((prev) => [entry, ...prev]);
         setActiveTab("log");
         speak(
-          activeLanguage === "hi"
-            ? "जी, ऑफलाइन कतार में सेव हो गया। इंटरनेट आते ही सिंक हो जाएगा।"
-            : activeLanguage === "en"
+          activeLanguage === "en"
             ? "Saved offline. Will sync automatically when back online."
-            : "Offline queue mein save ho gaya. Online aate hi sync ho jayega."
+            : "जी, ऑफलाइन कतार में सेव हो गया। इंटरनेट आते ही सिंक हो जाएगा।"
         );
         return;
       }
@@ -484,26 +465,24 @@ export default function App() {
     }
   };
 
-  const handleWelcomeGetStarted = () => {
-    unlockAudio();
-    setShowWelcomeScreen(false);
-    if (!savedLang) {
-      setShowLanguageScreen(true);
-    } else {
-      setShowLanguageScreen(false);
-      speak(TRANSLATIONS[savedLang].welcomeGreeting, savedLang);
-    }
-  };
-
   const handleSelectLanguage = (code: LanguageCode, speakWelcome = true) => {
     unlockAudio();
     localStorage.setItem(LS_LANGUAGE_KEY, code);
     setSavedLang(code);
     setShowLanguageScreen(false);
-    setShowWelcomeScreen(false);
     if (speakWelcome) {
       speak(TRANSLATIONS[code].welcomeGreeting, code);
     }
+  };
+
+  const handleSpeakTabHelp = () => {
+    const msg =
+      activeTab === "dues"
+        ? t.tabHelpDues
+        : activeTab === "bank"
+        ? t.tabHelpBank
+        : t.tabHelpHome;
+    speak(msg);
   };
 
   const handleDeleteLedgerEntry = async (entryId: number) => {
@@ -511,11 +490,6 @@ export default function App() {
     await refreshData();
     playSuccess(audioMuted);
     showToast(t.entryDeletedMsg, "info");
-  };
-
-  const handleQuickLogDay = (card: WorkCard) => {
-    const command = `${card.client_name} ke yahan aaj full day kaam`;
-    processTranscript(command, "log");
   };
 
   const handleAnalyzeBankSms = async (smsText: string, question?: string) => {
@@ -580,18 +554,36 @@ export default function App() {
     await refreshData();
     playSuccess(audioMuted);
     triggerSnapshotHighlight();
-    speak(`${clientName}: ${formatINR(amount)} ${t.badgePaid}`);
+    speak(`${clientName}: ₹${Math.round(amount)} ${t.badgePaid}`);
     showToast(`${clientName}: ${t.badgePaid}`, "success");
+  };
+
+  const handleSimulateDemoScenario = async (payload: string, targetTab: TabId = "log") => {
+    cancelAutoConfirm();
+    if (isOffline) setIsOffline(false);
+    setActiveTab(targetTab);
+    setPendingParse(null);
+
+    const words = payload.split(/\s+/);
+    setSimulatedListening(true);
+    setSimulatedText("");
+    const stepCount = Math.min(4, Math.max(2, Math.ceil(words.length / 3)));
+    for (let s = 1; s <= stepCount; s++) {
+      const end = Math.round((words.length * s) / stepCount);
+      setSimulatedText(words.slice(0, end).join(" "));
+      await new Promise((r) => window.setTimeout(r, 100));
+    }
+    setSimulatedListening(false);
+    setSimulatedText("");
+    await processTranscript(payload, targetTab);
   };
 
   const handleRunDemoScenario = async (scenario: DemoScenario) => {
     setDemoOpen(false);
-    if (isOffline) {
-      setIsOffline(false);
-    }
-    setActiveTab(scenario.targetTab);
+    if (isOffline) setIsOffline(false);
 
     if (scenario.type === "bank_sms") {
+      setActiveTab("bank");
       setIsProcessing(true);
       try {
         await handleAnalyzeBankSms(scenario.payload);
@@ -601,7 +593,7 @@ export default function App() {
       return;
     }
 
-    await processTranscript(scenario.payload, scenario.targetTab);
+    await handleSimulateDemoScenario(scenario.payload, scenario.targetTab);
   };
 
   const handleResetDemo = async () => {
@@ -619,27 +611,6 @@ export default function App() {
     }
   };
 
-  const handleSimulateDemoScenario = async (payload: string) => {
-    cancelAutoConfirm();
-    if (isOffline) setIsOffline(false);
-    setActiveTab("log");
-    setPendingParse(null);
-
-    // Quick simulated word-by-word streaming preview in Listening Stage
-    const words = payload.split(/\s+/);
-    setSimulatedListening(true);
-    setSimulatedText("");
-    const stepCount = Math.min(4, Math.max(2, Math.ceil(words.length / 3)));
-    for (let s = 1; s <= stepCount; s++) {
-      const end = Math.round((words.length * s) / stepCount);
-      setSimulatedText(words.slice(0, end).join(" "));
-      await new Promise((r) => window.setTimeout(r, 110));
-    }
-    setSimulatedListening(false);
-    setSimulatedText("");
-    await processTranscript(payload, "log");
-  };
-
   const handleSelectQueryCandidate = (cardId: number, clientName: string, amount: number) => {
     cancelAutoConfirm();
     const amtRounded = Math.round(amount);
@@ -651,8 +622,8 @@ export default function App() {
         : `${clientName} ka kul ₹${amtRounded} baaki hai.`;
     const spText =
       activeLanguage === "en"
-        ? `${clientName} has a pending balance of ${amtRounded} rupees.`
-        : `${clientName} का कुल ${amtRounded} रुपये बाकी है।`;
+        ? `${clientName} has a pending balance of ₹${amtRounded}.`
+        : `${clientName} का कुल ₹${amtRounded} बाकी है।`;
 
     setPendingParse({
       status: "query",
@@ -706,23 +677,8 @@ export default function App() {
 
   return (
     <div className="min-h-dvh w-full bg-[#E2E8F0] flex justify-center md:items-center md:py-4">
-      <div
-        className={`w-full max-w-[408px] h-dvh md:h-[780px] md:max-h-[calc(100dvh-32px)] md:rounded-[36px] bg-[#F8FAFC] md:border-[6px] md:border-[#0F172A] md:shadow-[0_24px_60px_-12px_rgba(15,23,42,0.18)] relative flex flex-col overflow-hidden print-reset-frame ${
-          largeText ? "text-[112%]" : ""
-        }`}
-      >
-
-        {showWelcomeScreen ? (
-          <WelcomeScreen
-            language={activeLanguage}
-            hasSavedLanguage={Boolean(savedLang)}
-            onGetStarted={handleWelcomeGetStarted}
-            onChangeLanguage={() => {
-              setShowWelcomeScreen(false);
-              setShowLanguageScreen(true);
-            }}
-          />
-        ) : showLanguageScreen ? (
+      <div className="w-full max-w-[408px] h-dvh md:h-[780px] md:max-h-[calc(100dvh-32px)] md:rounded-[36px] bg-[#F8FAFC] md:border-[6px] md:border-[#0F172A] relative flex flex-col overflow-hidden print-reset-frame">
+        {showLanguageScreen ? (
           <LanguageScreen
             currentLanguage={savedLang}
             offline={isOffline}
@@ -732,35 +688,24 @@ export default function App() {
           <>
             <TopBar
               language={activeLanguage}
-              workerName={workerProfile.name}
               isOffline={isOffline}
               offlineCount={offlineQueue.length}
-              largeText={largeText}
-              onOpenProfileModal={() => {
-                setProfileDraft(workerProfile);
-                setProfileModalOpen(true);
-              }}
               onOpenLanguagePicker={() => setShowLanguageScreen(true)}
-              onToggleOffline={handleToggleOffline}
-              onToggleLargeText={handleToggleLargeText}
               onOpenDemo={() => setDemoOpen(true)}
+              onSpeakTabHelp={handleSpeakTabHelp}
+              onToggleOffline={handleToggleOffline}
             />
 
-            {/* VyaparVoice Slide-Down Emerald Toast Banner with 5-Second Undo */}
             {toast && (
-              <div className="absolute top-14 left-3.5 right-3.5 z-40 no-print">
+              <div className="absolute top-14 left-4 right-4 z-40 no-print">
                 <div
-                  className={`px-3.5 py-2.5 rounded-2xl shadow-[0_12px_28px_-4px_rgba(15,23,42,0.18)] flex items-center gap-2.5 animate-slideUp border ${
+                  className={`px-3.5 py-2.5 rounded-2xl flex items-center gap-2.5 animate-slideUp border ${
                     toast.kind === "success"
                       ? "bg-[#16A34A] text-white border-[#15803D]"
-                      : "bg-[#0E3A35] text-[#FFFDF8] border-[#E2B55A]/40"
+                      : "bg-[#0F172A] text-white border-[#334155]"
                   }`}
                 >
-                  <div
-                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
-                      toast.kind === "success" ? "bg-white/20 text-white" : "bg-white/15 text-[#FCD34D]"
-                    }`}
-                  >
+                  <div className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center shrink-0">
                     {toast.kind === "success" ? (
                       <CheckCircle2 className="w-3.5 h-3.5" />
                     ) : (
@@ -769,17 +714,12 @@ export default function App() {
                   </div>
                   <div className="min-w-0 flex-1 leading-tight">
                     <div className="text-[13px] font-bold truncate">{toast.text}</div>
-                    {toast.kind === "success" && (
-                      <div className="text-[11px] opacity-90 truncate mt-0.5">
-                        {t.snapshotUpdatedSub}
-                      </div>
-                    )}
                   </div>
                   {toast.undoData && (
                     <button
                       type="button"
                       onClick={handleUndoToast}
-                      className="px-2.5 py-1 rounded-full bg-[#FFFDF8] hover:bg-amber-50 text-[#1C1917] text-[10.5px] font-extrabold inline-flex items-center gap-1 shrink-0 shadow-sm"
+                      className="px-2.5 py-1 rounded-full bg-white text-[#0F172A] text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
                     >
                       <RotateCcw className="w-2.5 h-2.5" />
                       <span>{t.undoBtn}</span>
@@ -789,7 +729,7 @@ export default function App() {
               </div>
             )}
 
-            <main className="flex-1 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-4 space-y-4 relative z-10">
+            <main className="flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-5 space-y-4 relative z-10">
               {activeTab === "log" && (
                 <LogTab
                   language={activeLanguage}
@@ -799,22 +739,13 @@ export default function App() {
                   pendingParse={pendingParse}
                   offlineQueue={offlineQueue}
                   isOffline={isOffline}
-                  workerProfile={workerProfile}
                   micState={micState}
+                  isProcessing={isProcessing}
                   interimText={simulatedListening ? simulatedText : interimText}
                   silenceRemainingMs={silenceRemainingMs}
                   highlightSnapshot={snapshotHighlight}
                   isAutoConfirmListening={isAutoConfirmListening}
                   focusRepairSignal={focusRepairSignal}
-                  onOpenProfileModal={() => {
-                    cancelAutoConfirm();
-                    setProfileDraft(workerProfile);
-                    setProfileModalOpen(true);
-                  }}
-                  onQuickLogDay={(card) => {
-                    cancelAutoConfirm();
-                    handleQuickLogDay(card);
-                  }}
                   onConfirm={handleConfirmLedger}
                   onDismissPending={() => {
                     cancelAutoConfirm();
@@ -837,10 +768,6 @@ export default function App() {
                   onCancelListening={() => {
                     cancelAutoConfirm();
                     abortListening();
-                  }}
-                  onRunPromptText={(txt) => {
-                    cancelAutoConfirm();
-                    processTranscript(txt, "log");
                   }}
                   onDeleteEntry={handleDeleteLedgerEntry}
                   onNavigateTab={(tab) => {
@@ -904,7 +831,6 @@ export default function App() {
                 cancelAutoConfirm();
                 processTranscript(text);
               }}
-              onSimulateDemoScenario={handleSimulateDemoScenario}
             />
 
             <DemoDrawer
@@ -912,77 +838,13 @@ export default function App() {
               language={activeLanguage}
               health={health}
               voiceSource={voiceSource}
+              isOffline={isOffline}
               resetting={resetting}
               onClose={() => setDemoOpen(false)}
+              onToggleOffline={handleToggleOffline}
               onRunScenario={handleRunDemoScenario}
               onResetDemo={handleResetDemo}
             />
-
-            {/* Worker Profile & Personal UPI ID Modal */}
-            {profileModalOpen && (
-              <div className="absolute inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-[2px] flex items-center justify-center p-4 no-print">
-                <form
-                  onSubmit={handleSaveProfile}
-                  className="w-full bg-[#F8FAFC] rounded-[24px] border border-[#E2E8F0] shadow-2xl overflow-hidden animate-slideUp"
-                >
-                  <div className="bg-white text-[#0F172A] px-4 py-3 flex items-center justify-between border-b border-[#E2E8F0]">
-                    <span className="font-extrabold text-sm">{t.profileTitle}</span>
-                    <button
-                      type="button"
-                      onClick={() => setProfileModalOpen(false)}
-                      className="p-1.5 rounded-full bg-[#F1F5F9] text-[#475569]"
-                      aria-label={t.cancel}
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <div className="p-4 space-y-3 text-xs">
-                    <div>
-                      <label className="block font-bold text-[#475569] mb-1">
-                        {t.profileNameLabel}
-                      </label>
-                      <input
-                        type="text"
-                        value={profileDraft.name}
-                        onChange={(e) => setProfileDraft({ ...profileDraft, name: e.target.value })}
-                        placeholder="e.g. Raju Mistri"
-                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#475569] mb-1">
-                        {t.profileTradeLabel}
-                      </label>
-                      <input
-                        type="text"
-                        value={profileDraft.trade}
-                        onChange={(e) => setProfileDraft({ ...profileDraft, trade: e.target.value })}
-                        placeholder="e.g. Electrician / Plumber"
-                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[#475569] mb-1">
-                        {t.profileUpiLabel}
-                      </label>
-                      <input
-                        type="text"
-                        value={profileDraft.upiId}
-                        onChange={(e) => setProfileDraft({ ...profileDraft, upiId: e.target.value })}
-                        placeholder="e.g. raju@okicici"
-                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      className="w-full h-11 rounded-[14px] bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold text-sm shadow-sm"
-                    >
-                      {t.profileSaveBtn}
-                    </button>
-                  </div>
-                </form>
-              </div>
-            )}
           </>
         )}
       </div>
