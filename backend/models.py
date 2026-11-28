@@ -109,6 +109,7 @@ class WorkerProfileModel(BaseModel):
     name: str = ""
     trade: str = "Karigar"
     upi_id: str = "rajesh@upi"
+    eshram_uan: str = ""
 
 
 class VoiceParseResponse(BaseModel):
@@ -171,7 +172,7 @@ class BankImageAnalyzeRequest(BaseModel):
 class BankAlertOut(BaseModel):
     id: int
     raw_text: str
-    category: Literal["credit", "charge", "scam", "info", "not_bank"]
+    category: Literal["credit", "charge", "scam", "info", "not_bank", "unreadable"]
     amount: Optional[float] = None
     plain_summary: str
     speech_text: Optional[str] = None

@@ -36,7 +36,24 @@ const LS_OFFLINE_QUEUE_KEY = "shramvani_offline_queue";
 const LS_PROFILE_KEY = "shramvani_worker_profile";
 const LS_MUTED_KEY = "shramvani_audio_muted";
 const LS_LARGE_TEXT_KEY = "shramvani_large_text";
+const LS_DATA_CACHE_KEY = "shramvani_offline_data_cache";
 const SS_WELCOMED_KEY = "shramvani_session_welcomed";
+
+interface OfflineDataCache {
+  workCards: WorkCard[];
+  ledgerEntries: LedgerEntry[];
+  dues: DuesResponse | null;
+  bankAlerts: BankAlert[];
+}
+
+function readOfflineDataCache(): OfflineDataCache | null {
+  try {
+    const raw = localStorage.getItem(LS_DATA_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as OfflineDataCache) : null;
+  } catch {
+    return null;
+  }
+}
 
 const SPOKEN_CONFIRM_WORDS = [
   "haan",
@@ -102,6 +119,7 @@ export default function App() {
           name: parsed.name || "",
           trade: parsed.trade || "Karigar",
           upiId: parsed.upiId || "rajesh@upi",
+          eshramUan: parsed.eshramUan || "",
           voiceGender: parsed.voiceGender === "male" ? "male" : "female",
           voiceSpeed:
             parsed.voiceSpeed === "slow" || parsed.voiceSpeed === "fast"
@@ -116,6 +134,7 @@ export default function App() {
       name: "",
       trade: "Karigar",
       upiId: "rajesh@upi",
+      eshramUan: "",
       voiceGender: "female",
       voiceSpeed: "normal",
     };
@@ -150,10 +169,14 @@ export default function App() {
   });
 
   const [health, setHealth] = useState<HealthStatus | null>(null);
-  const [workCards, setWorkCards] = useState<WorkCard[]>([]);
-  const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([]);
-  const [dues, setDues] = useState<DuesResponse | null>(null);
-  const [bankAlerts, setBankAlerts] = useState<BankAlert[]>([]);
+  const [workCards, setWorkCards] = useState<WorkCard[]>(() => readOfflineDataCache()?.workCards || []);
+  const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>(
+    () => readOfflineDataCache()?.ledgerEntries || []
+  );
+  const [dues, setDues] = useState<DuesResponse | null>(() => readOfflineDataCache()?.dues || null);
+  const [bankAlerts, setBankAlerts] = useState<BankAlert[]>(
+    () => readOfflineDataCache()?.bankAlerts || []
+  );
 
   const [pendingParse, setPendingParse] = useState<VoiceParseResponse | null>(null);
   const [focusRepairSignal, setFocusRepairSignal] = useState(0);
@@ -199,15 +222,31 @@ export default function App() {
       setLedgerEntries(le);
       setDues(d);
       setBankAlerts(ba);
+      try {
+        localStorage.setItem(
+          LS_DATA_CACHE_KEY,
+          JSON.stringify({ workCards: wc, ledgerEntries: le, dues: d, bankAlerts: ba })
+        );
+      } catch {
+        // ignore quota errors
+      }
       if (prof && !localStorage.getItem(LS_PROFILE_KEY)) {
         setWorkerProfile((prev) => ({
           ...prev,
           name: prof.name || "",
           trade: prof.trade || "Karigar",
           upiId: prof.upi_id || "rajesh@upi",
+          eshramUan: prof.eshram_uan || "",
         }));
       }
     } catch (err) {
+      const cached = readOfflineDataCache();
+      if (cached) {
+        setWorkCards(cached.workCards);
+        setLedgerEntries(cached.ledgerEntries);
+        setDues(cached.dues);
+        setBankAlerts(cached.bankAlerts);
+      }
       console.error("Failed to load ShramVani data:", err);
     }
   }, []);
@@ -229,6 +268,7 @@ export default function App() {
         name: profile.name.trim(),
         trade: profile.trade.trim() || "Karigar",
         upiId: profile.upiId.trim() || "rajesh@upi",
+        eshramUan: (profile.eshramUan || "").trim(),
         voiceGender: profile.voiceGender === "male" ? "male" : "female",
         voiceSpeed:
           profile.voiceSpeed === "slow" || profile.voiceSpeed === "fast"
@@ -243,6 +283,7 @@ export default function App() {
           name: cleaned.name,
           trade: cleaned.trade,
           upi_id: cleaned.upiId,
+          eshram_uan: cleaned.eshramUan || "",
         });
       } catch {
         // Persist locally even while offline
@@ -539,18 +580,9 @@ export default function App() {
     return alert;
   };
 
-  const handleAnalyzeBankImage = async (payload: {
-    image_base64: string;
-    mime_type: string;
-    extracted_text?: string;
-    question?: string;
-  }) => {
-    const alert = await api.analyzeBankImage({
-      ...payload,
-      language: activeLanguage,
-      voice_gender: activeGender,
-    });
-    if (alert.category !== "not_bank") {
+  const handleAnalyzeBankImage = async (file: File, question?: string) => {
+    const alert = await api.analyzeBankImage(file, activeLanguage, question, activeGender);
+    if (alert.category !== "not_bank" && alert.category !== "unreadable") {
       await refreshData();
     }
     const toSpeak = alert.speech_text || alert.plain_summary;
@@ -837,6 +869,7 @@ export default function App() {
                 <DuesTab
                   language={activeLanguage}
                   dues={dues}
+                  ledgerEntries={ledgerEntries}
                   workerProfile={workerProfile}
                   activeSettlementCardId={activeSettlementCardId}
                   onClearSettlementTrigger={() => setActiveSettlementCardId(null)}
@@ -849,7 +882,7 @@ export default function App() {
                 <BankTab
                   language={activeLanguage}
                   alerts={bankAlerts}
-                  apiKeySet={Boolean(health?.api_key_set)}
+                  isOffline={isOffline}
                   onAnalyzeSms={handleAnalyzeBankSms}
                   onAnalyzeImage={handleAnalyzeBankImage}
                   onMarkPaidFromMatch={handleMarkPaidFromMatch}
@@ -1019,6 +1052,22 @@ export default function App() {
                           setProfileDraft({ ...profileDraft, upiId: e.target.value })
                         }
                         placeholder="e.g. rajesh@okicici"
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-[#475569] mb-1">
+                        e-Shram UAN (Optional 12-digit)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={14}
+                        value={profileDraft.eshramUan || ""}
+                        onChange={(e) =>
+                          setProfileDraft({ ...profileDraft, eshramUan: e.target.value })
+                        }
+                        placeholder="e.g. 1234 5678 9012"
                         className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
                       />
                     </div>

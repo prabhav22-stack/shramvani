@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-import difflib
 import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
+
+from indic_transliteration import sanscript
+from indic_transliteration.sanscript import transliterate
+from rapidfuzz import fuzz
 
 from models import (
     ClientDueSummary,
@@ -234,27 +237,52 @@ _DEVA_MATRAS: Dict[str, str] = {
 }
 
 
-def _transliterate_devanagari_word(word: str) -> str:
-    """Best-effort phonetic transliteration for unseen Devanagari proper names (e.g. महेश -> Mahesh)."""
-    out: List[str] = []
-    n = len(word)
-    for idx, ch in enumerate(word):
-        if ch in _DEVA_CONSONANTS:
-            base = _DEVA_CONSONANTS[ch]
-            nxt = word[idx + 1] if idx + 1 < n else ""
-            if nxt in _DEVA_MATRAS:
-                out.append(base)
-            elif nxt == "्" or idx == n - 1:
-                out.append(base)
-            else:
-                out.append(base + "a")
-        elif ch in _DEVA_VOWELS:
-            out.append(_DEVA_VOWELS[ch])
-        elif ch in _DEVA_MATRAS:
-            out.append(_DEVA_MATRAS[ch])
-        else:
-            out.append(ch)
-    return "".join(out)
+_INDIC_SCRIPT_BLOCKS: List[Tuple[re.Pattern[str], str]] = [
+    (re.compile(r"[\u0900-\u097F]+"), sanscript.DEVANAGARI),
+    (re.compile(r"[\u0B80-\u0BFF]+"), sanscript.TAMIL),
+    (re.compile(r"[\u0C00-\u0C7F]+"), sanscript.TELUGU),
+    (re.compile(r"[\u0C80-\u0CFF]+"), sanscript.KANNADA),
+    (re.compile(r"[\u0980-\u09FF]+"), sanscript.BENGALI),
+    (re.compile(r"[\u0A80-\u0AFF]+"), sanscript.GUJARATI),
+    (re.compile(r"[\u0D00-\u0D7F]+"), sanscript.MALAYALAM),
+]
+
+
+def _normalize_itrans_latin(latin: str) -> str:
+    """Clean ITRANS markers (aa->a, ii->i, uu->u, .n/M/~n->n, trailing schwa) into natural phonetic Latin."""
+    out = latin.replace("aa", "a").replace("ii", "i").replace("uu", "u")
+    out = out.replace("ee", "e").replace("oo", "o")
+    out = out.replace("~n", "n").replace("N^", "n").replace(".n", "n").replace(".m", "n")
+    out = re.sub(r"M\b", "n", out)
+    out = re.sub(r"\.h", "", out)
+    out = out.replace("A", "a").replace("I", "i").replace("U", "u").replace("Sh", "sh")
+    out = out.lower()
+    # Clean Tamil/Telugu/Devanagari final schwa in common names (ramesha->ramesh, vermaa->verma)
+    out = re.sub(r"\b([a-z]{3,}sh)a\b", r"\1", out)
+    out = re.sub(r"[^a-z0-9]", "", out)
+    return out
+
+
+def transliterate_indic_to_latin(text: str) -> str:
+    """
+    Auto-detect Devanagari, Tamil, Telugu, Kannada, Bengali, Gujarati, and Malayalam spans
+    and transliterate them into clean phonetic Latin while normalizing Indian numerals to ASCII 0-9.
+    """
+    if not text:
+        return ""
+    out = text.translate(INDIC_DIGITS)
+    for rx, script_name in _INDIC_SCRIPT_BLOCKS:
+        def _repl(m: re.Match[str], sc: str = script_name) -> str:
+            span = m.group(0).strip("।॥")
+            if not span:
+                return ""
+            try:
+                raw_lat = transliterate(span, sc, sanscript.ITRANS)
+                return _normalize_itrans_latin(raw_lat)
+            except Exception:
+                return span
+        out = rx.sub(_repl, out)
+    return re.sub(r"\s+", " ", out).strip()
 
 
 def normalize_indic_script_to_tokens(text: str) -> str:
@@ -266,19 +294,18 @@ def normalize_indic_script_to_tokens(text: str) -> str:
     for src, dst in INDIC_PHRASE_MAP:
         out = out.replace(src, f" {dst} ")
 
-    # Map known regional words and transliterate any remaining unseen Devanagari names
+    # Map known regional words and transliterate ANY remaining Indic script tokens via indic-transliteration
     tokens = re.findall(r"[^\s,.;:!?…]+|[,.;:!?…]+", out)
     mapped: List[str] = []
     for tok in tokens:
+        clean_tok = tok.strip("।॥")
         if tok in INDIC_WORD_MAP:
             mapped.append(INDIC_WORD_MAP[tok])
-        elif re.search(r"[\u0900-\u097F]", tok):
-            # Strip trailing Devanagari danda / punctuation if attached
-            clean_tok = tok.strip("।")
-            if clean_tok in INDIC_WORD_MAP:
-                mapped.append(INDIC_WORD_MAP[clean_tok])
-            elif clean_tok:
-                mapped.append(_transliterate_devanagari_word(clean_tok).capitalize())
+        elif clean_tok in INDIC_WORD_MAP:
+            mapped.append(INDIC_WORD_MAP[clean_tok])
+        elif any(rx.search(tok) for rx, _ in _INDIC_SCRIPT_BLOCKS):
+            if clean_tok:
+                mapped.append(transliterate_indic_to_latin(clean_tok).capitalize())
         else:
             mapped.append(tok)
 
@@ -843,9 +870,10 @@ def _clean_name_tokens(name: str) -> List[str]:
 def match_work_cards(text: str, cards: List[WorkCardOut]) -> List[WorkCardOut]:
     """
     Find all work cards matching the client name mentioned in the transcript.
-    Uses exact/substring matching plus phonetic normalization & SequenceMatcher >= 0.76 fuzzy fallback.
+    Uses exact/substring matching plus indic-transliteration + rapidfuzz fuzzy matching (>= 78).
     """
-    lower = text.lower()
+    latin_text = transliterate_indic_to_latin(text)
+    lower = latin_text.lower()
     text_words = re.findall(r"[a-z0-9]+", lower)
     exact_matches: List[WorkCardOut] = []
     partial_matches: List[WorkCardOut] = []
@@ -853,25 +881,25 @@ def match_work_cards(text: str, cards: List[WorkCardOut]) -> List[WorkCardOut]:
     def _token_matches_text(card_tok: str) -> bool:
         if re.search(rf"\b{re.escape(card_tok)}\b", lower):
             return True
-        # Handle concatenated honorifics like "Sharmaji" / "Rameshji"
-        if any(w == f"{card_tok}ji" or w.startswith(card_tok) and len(card_tok) >= 4 for w in text_words):
+        if any(w == f"{card_tok}ji" or (w.startswith(card_tok) and len(card_tok) >= 4) for w in text_words):
             return True
         c_phon = _phonetic_key(card_tok)
         for w in text_words:
             if w in HONORIFICS or len(w) < 3:
                 continue
             w_clean = w[:-2] if (len(w) > 4 and w.endswith("ji")) else w
-            if _phonetic_key(w_clean) == c_phon:
+            if _phonetic_key(w_clean) == c_phon and abs(len(w_clean) - len(card_tok)) <= 2:
                 return True
-            if (
-                difflib.SequenceMatcher(None, card_tok, w_clean).ratio() >= 0.76
-                or difflib.SequenceMatcher(None, c_phon, _phonetic_key(w_clean)).ratio() >= 0.78
-            ):
-                return True
+            if len(card_tok) >= 5 and len(w_clean) >= 5:
+                if (
+                    fuzz.ratio(card_tok, w_clean) >= 80
+                    or (c_phon and _phonetic_key(w_clean) and fuzz.ratio(c_phon, _phonetic_key(w_clean)) >= 84)
+                ):
+                    return True
         return False
 
     for card in cards:
-        cname_low = card.client_name.lower()
+        cname_low = transliterate_indic_to_latin(card.client_name).lower()
         if cname_low in lower:
             exact_matches.append(card)
             continue

@@ -88,10 +88,18 @@ def create_schema(conn: sqlite3.Connection) -> None:
             id INTEGER PRIMARY KEY CHECK (id = 1),
             name TEXT NOT NULL DEFAULT '',
             trade TEXT NOT NULL DEFAULT 'Karigar',
-            upi_id TEXT NOT NULL DEFAULT 'rajesh@upi'
+            upi_id TEXT NOT NULL DEFAULT 'rajesh@upi',
+            eshram_uan TEXT NOT NULL DEFAULT ''
         );
         """
     )
+    # Safe additive migration for existing local/tmp SQLite databases
+    cols = {
+        r["name"]
+        for r in conn.execute("PRAGMA table_info(worker_profile)").fetchall()
+    }
+    if "eshram_uan" not in cols:
+        conn.execute("ALTER TABLE worker_profile ADD COLUMN eshram_uan TEXT NOT NULL DEFAULT ''")
 
 
 def seed_data(conn: sqlite3.Connection) -> None:

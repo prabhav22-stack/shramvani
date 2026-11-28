@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { TRANSLATIONS } from "../i18n/translations";
-import { ClientDueSummary, DuesResponse, LanguageCode, WorkerProfile } from "../types";
+import { ClientDueSummary, DuesResponse, LanguageCode, LedgerEntry, WorkerProfile } from "../types";
 import {
   buildLocalizedWhatsAppBill,
   formatINR,
@@ -25,11 +25,13 @@ import {
   getWeekdayShorts,
 } from "../utils/format";
 import { generateParchiPng, shareOrDownloadParchiPng } from "../utils/parchi";
+import { generateAndDownloadPassbookPdf } from "../utils/passbookPdf";
 import { TradeIcon } from "../utils/tradeIcons";
 
 interface DuesTabProps {
   language: LanguageCode;
   dues: DuesResponse | null;
+  ledgerEntries?: LedgerEntry[];
   workerProfile: WorkerProfile;
   activeSettlementCardId: number | null;
   onClearSettlementTrigger: () => void;
@@ -76,6 +78,7 @@ const ScannableUpiQr: React.FC<{ value: string }> = ({ value }) => {
 export const DuesTab: React.FC<DuesTabProps> = ({
   language,
   dues,
+  ledgerEntries = [],
   workerProfile,
   activeSettlementCardId,
   onClearSettlementTrigger,
@@ -84,6 +87,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
 }) => {
   const t = TRANSLATIONS[language];
   const [passbookOpen, setPassbookOpen] = useState(true);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [selectedClient, setSelectedClient] = useState<ClientDueSummary | null>(null);
   const [waMode, setWaMode] = useState<"polite" | "detailed">("detailed");
   const [payMode, setPayMode] = useState<"full" | "partial">("full");
@@ -337,23 +341,47 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="space-y-2">
                 <button
                   type="button"
-                  onClick={handleDownloadPassbook}
-                  className="flex-1 h-10 px-3 rounded-[12px] bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                  disabled={pdfBusy}
+                  onClick={async () => {
+                    if (!dues) return;
+                    setPdfBusy(true);
+                    try {
+                      await generateAndDownloadPassbookPdf(dues, workerProfile, ledgerEntries);
+                    } finally {
+                      setPdfBusy(false);
+                    }
+                  }}
+                  className="w-full h-11 px-3 rounded-[12px] bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-slate-300 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{t.downloadReceipt}</span>
+                  <Download className="w-4 h-4" />
+                  <span>
+                    {language === "en"
+                      ? "Download PDF Passbook"
+                      : "PDF पासबुक डाउनलोड करें / Download PDF Passbook"}
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="h-10 px-3.5 rounded-[12px] bg-[#F1F5F9] hover:bg-[#E2E8F0] border border-[#E2E8F0] text-[#0F172A] font-bold text-xs flex items-center gap-1.5"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>{t.printPassbook}</span>
-                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadPassbook}
+                    className="flex-1 h-9 px-3 rounded-[12px] bg-[#F1F5F9] hover:bg-[#E2E8F0] border border-[#E2E8F0] text-[#0F172A] font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{t.downloadReceipt}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="h-9 px-3.5 rounded-[12px] bg-[#F1F5F9] hover:bg-[#E2E8F0] border border-[#E2E8F0] text-[#0F172A] font-bold text-[11px] flex items-center gap-1.5"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{t.printPassbook}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 flex items-start gap-2 text-[11px] text-[#475569]">
