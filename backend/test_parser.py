@@ -1,0 +1,536 @@
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+# Ensure backend directory is importable
+BACKEND_DIR = Path(__file__).resolve().parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+import database  # noqa: E402
+from bank_analyzer import analyze_bank_sms  # noqa: E402
+from models import ClientDueSummary, WorkCardOut  # noqa: E402
+from parser import apply_self_corrections, normalize_indian_numbers, parse_voice_command  # noqa: E402
+
+
+@pytest.fixture()
+def sample_cards() -> list[WorkCardOut]:
+    return [
+        WorkCardOut(
+            id=1,
+            client_name="Ramesh ji",
+            trade="Painting",
+            daily_rate=650.0,
+            leave_rule="Sunday chhutti",
+            payout_cycle="Saturday",
+            phone="+919876543210",
+            created_at="2026-01-01 10:00:00",
+        ),
+        WorkCardOut(
+            id=2,
+            client_name="Sharma Electronics",
+            trade="Electrical",
+            daily_rate=800.0,
+            leave_rule="None",
+            payout_cycle="Per job",
+            phone="+919811223344",
+            created_at="2026-01-01 10:00:00",
+        ),
+        WorkCardOut(
+            id=3,
+            client_name="Sharma ji (Flat 302)",
+            trade="Plumbing",
+            daily_rate=700.0,
+            leave_rule="None",
+            payout_cycle="Monthly",
+            phone="+919822334455",
+            created_at="2026-01-01 10:00:00",
+        ),
+    ]
+
+
+def test_indian_spoken_numbers_and_fractions():
+    assert "1.5" in normalize_indian_numbers("dedh din")
+    assert "2.5" in normalize_indian_numbers("dhai din")
+    assert "0.5" in normalize_indian_numbers("aadha din")
+    assert "650" in normalize_indian_numbers("saade cheh sau")
+    assert "750" in normalize_indian_numbers("saade saat sau roz")
+    assert "450" in normalize_indian_numbers("saade chaar sau")
+    assert "3.5" in normalize_indian_numbers("saade teen")
+    assert "1750" in normalize_indian_numbers("paune do hazaar")
+    assert "475" in normalize_indian_numbers("paune paanch sau")
+    assert "280" in normalize_indian_numbers("do sau assi")
+    assert "500" in normalize_indian_numbers("paanch sau")
+
+
+def test_mid_sentence_self_correction():
+    normalized = normalize_indian_numbers("500... nahi 600 kharchi liya")
+    corrected = apply_self_corrections(normalized)
+    assert "600 kharchi liya" in corrected
+    assert "500" not in corrected
+
+    norm2 = normalize_indian_numbers("dedh... sorry dhai din kaam")
+    corr2 = apply_self_corrections(norm2)
+    assert "2.5" in corr2
+    assert "1.5" not in corr2
+
+
+def test_multi_intent_with_self_correction(sample_cards):
+    transcript = "Aaj Ramesh ji ke yahan dedh din kaam, 500... nahi 600 kharchi liya, aur 280 ka brush kharida"
+    res = parse_voice_command(transcript, "hinglish", sample_cards)
+
+    assert res.status == "parsed"
+    assert res.intent == "daily_log"
+    assert res.matched_card is not None
+    assert res.matched_card.client_name == "Ramesh ji"
+    assert len(res.items) == 3
+
+    earning = next(i for i in res.items if i.entry_type == "earning")
+    advance = next(i for i in res.items if i.entry_type == "advance")
+    parts = next(i for i in res.items if i.entry_type == "parts")
+
+    assert earning.days == 1.5
+    assert earning.amount == 975.0  # 1.5 * 650
+    assert advance.amount == 600.0
+    assert parts.amount == 280.0
+    assert "Brush" in parts.note
+    assert res.net_balance_preview == 655.0  # 975 + 280 - 600
+    assert len(res.corrections) == 1
+    assert res.corrections[0].original == 500.0
+    assert res.corrections[0].corrected == 600.0
+
+
+def test_create_work_card_intent(sample_cards):
+    transcript = "Verma ji ke ghar plumbing ka kaam, saade saat sau roz, Sunday chhutti, Saturday payment"
+    res = parse_voice_command(transcript, "hinglish", sample_cards)
+
+    assert res.status == "parsed"
+    assert res.intent == "create_work_card"
+    assert res.work_card_draft is not None
+    assert "Verma" in res.work_card_draft.client_name
+    assert res.work_card_draft.trade == "Plumbing"
+    assert res.work_card_draft.daily_rate == 750.0
+    assert "Sunday" in res.work_card_draft.leave_rule
+    assert res.work_card_draft.payout_cycle == "Saturday"
+
+
+def test_duplicate_client_disambiguation(sample_cards):
+    transcript = "Sharma ji ke yahan aaj full day aur 300 advance liya"
+    res = parse_voice_command(transcript, "hinglish", sample_cards)
+
+    assert res.status == "needs_disambiguation"
+    assert len(res.candidates) == 2
+    names = {c.client_name for c in res.candidates}
+    assert "Sharma Electronics" in names
+    assert "Sharma ji (Flat 302)" in names
+
+    elec = next(c for c in res.candidates if c.client_name == "Sharma Electronics")
+    flat = next(c for c in res.candidates if c.client_name == "Sharma ji (Flat 302)")
+    assert elec.net_balance_preview == 500.0  # 800 - 300
+    assert flat.net_balance_preview == 400.0  # 700 - 300
+
+
+def test_noise_and_empty_retry(sample_cards):
+    for bad in ("", "   ", "...", "uh", "hmm"):
+        res = parse_voice_command(bad, "hi", sample_cards)
+        assert res.status == "noise_retry"
+        assert res.intent == "unclear_noise"
+        assert len(res.readback_text) > 5
+
+
+def test_upi_collect_scam_and_mab_translation():
+    dues = [
+        ClientDueSummary(
+            card_id=1,
+            client_name="Ramesh ji",
+            trade="Painting",
+            daily_rate=650.0,
+            leave_rule="Sunday chhutti",
+            payout_cycle="Saturday",
+            phone="",
+            total_days=1.0,
+            total_earnings=650.0,
+            total_parts=180.0,
+            total_advances=200.0,
+            total_payments=0.0,
+            net_pending=630.0,
+            entries=[],
+        )
+    ]
+
+    scam_sms = "You have received a UPI Collect Request of Rs. 4,500 from KYC-Verify. Enter UPI PIN to receive cashback."
+    scam_res = analyze_bank_sms(scam_sms, "hinglish", dues)
+    assert scam_res["is_scam"] is True
+    assert scam_res["category"] == "scam"
+    assert "UPI PIN" in str(scam_res["plain_summary"])
+
+    mab_sms = "SBI: A/c X4821 debited by Rs. 177.00 towards MAB Penalty / Min Bal Chrg."
+    mab_res = analyze_bank_sms(mab_sms, "hinglish", dues)
+    assert mab_res["is_scam"] is False
+    assert mab_res["category"] == "charge"
+    assert "177" in str(mab_res["plain_summary"])
+
+    credit_sms = "Rs. 630.00 credited to your A/c via UPI/CR from Ramesh."
+    credit_res = analyze_bank_sms(credit_sms, "hinglish", dues)
+    assert credit_res["is_scam"] is False
+    assert credit_res["category"] == "credit"
+    assert credit_res["matched_card_id"] == 1
+    assert credit_res["matched_client_name"] == "Ramesh ji"
+
+
+def test_db_init_and_reset(tmp_path):
+    db_file = str(tmp_path / "test_shramvani.db")
+    database.init_db(db_file)
+    with database.db_session(db_file) as conn:
+        cards = conn.execute("SELECT COUNT(*) FROM work_cards").fetchone()[0]
+        entries = conn.execute("SELECT COUNT(*) FROM ledger_entries").fetchone()[0]
+        assert cards == 3
+        assert entries == 4
+
+    database.reset_db(db_file)
+    with database.db_session(db_file) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM work_cards").fetchone()[0] == 3
+
+
+def test_tts_preprocessor():
+    from tts_engine import prepare_for_speech
+
+    cleaned = prepare_for_speech("🚨 ₹1,830 UPI PIN मत डालिएगा •", "hi")
+    assert "₹" not in cleaned
+    assert "•" not in cleaned
+    assert "1830 रुपये" in cleaned
+    assert "यूपीआई" in cleaned
+
+    paused = prepare_for_speech("Sharma ji ₹2,400 baaki hain", "hinglish")
+    assert "Sharma ji, 2400 rupaye, baaki hain" == paused
+
+
+def test_non_bank_screenshot_rejection_and_strict_amount():
+    from bank_analyzer import extract_amount
+
+    # Random browser / clock / date screenshot text MUST be rejected with amount=None
+    random_desktop = "Good evening 08:28 PM 27-11-2026 Chrome New Tab 2026 VyaparVoice"
+    res = analyze_bank_sms(random_desktop, "hi", [])
+    assert res["category"] == "not_bank"
+    assert res["amount"] is None
+    assert res["is_scam"] is False
+    assert res["matched_card_id"] is None
+
+    # Masked account suffixes, dates, and years must NOT be misparsed as amounts
+    assert extract_amount("HDFC A/c XX9102 dated 27-11-2026 SMS info") is None
+    assert extract_amount("SBI A/c X4821 debited by Rs. 177.00 on 27-11-2026") == 177.0
+
+    # GPay / PhonePe / Paytm UI + ₹ OCR misreads ('R' or 'F')
+    gpay_credit = analyze_bank_sms("Payment successful Received from Ramesh Kumar Banking name Ramesh F630.00", "hi", [])
+    assert gpay_credit["category"] == "credit"
+    assert gpay_credit["amount"] == 630.0
+
+    phonepe_scam = analyze_bank_sms("Request from KYC Verify Enter UPI PIN R4500", "hi", [])
+    assert phonepe_scam["is_scam"] is True
+    assert phonepe_scam["amount"] == 4500.0
+
+
+def test_devanagari_hindi_live_mic_parsing(sample_cards):
+    # Pure Devanagari Chrome Web Speech transcript: multi-intent + self-correction
+    transcript = "आज रमेश जी के यहाँ डेढ़ दिन काम, 500 नहीं 600 खर्ची लिया और 280 का ब्रश खरीदा"
+    res = parse_voice_command(transcript, "hi", sample_cards)
+    assert res.status == "parsed"
+    assert res.matched_card is not None
+    assert res.matched_card.client_name == "Ramesh ji"
+    assert res.raw_transcript == transcript
+    assert len(res.items) == 3
+    earning = next(i for i in res.items if i.entry_type == "earning")
+    advance = next(i for i in res.items if i.entry_type == "advance")
+    parts = next(i for i in res.items if i.entry_type == "parts")
+    assert earning.days == 1.5
+    assert earning.amount == 975.0
+    assert advance.amount == 600.0
+    assert parts.amount == 280.0
+    assert res.net_balance_preview == 655.0
+    assert len(res.corrections) == 1
+    assert res.corrections[0].original == 500.0
+    assert res.corrections[0].corrected == 600.0
+
+    # Devanagari Work Card creation with spoken fraction
+    wc_res = parse_voice_command(
+        "वर्मा जी के घर प्लंबिंग का काम, साढ़े सात सौ रोज़, रविवार छुट्टी, शनिवार पेमेंट",
+        "hi",
+        sample_cards,
+    )
+    assert wc_res.status == "parsed"
+    assert wc_res.intent == "create_work_card"
+    assert wc_res.work_card_draft is not None
+    assert "Verma" in wc_res.work_card_draft.client_name
+    assert wc_res.work_card_draft.trade == "Plumbing"
+    assert wc_res.work_card_draft.daily_rate == 750.0
+
+    # Devanagari Duplicate Client Disambiguation
+    dis_res = parse_voice_command(
+        "शर्मा जी के यहाँ आज पूरा दिन और तीन सौ एडवांस लिया",
+        "hi",
+        sample_cards,
+    )
+    assert dis_res.status == "needs_disambiguation"
+    assert len(dis_res.candidates) == 2
+
+
+def test_voice_query_intent(sample_cards):
+    dues_by_card = {
+        1: ClientDueSummary(
+            card_id=1,
+            client_name="Ramesh ji",
+            trade="Painting",
+            daily_rate=650.0,
+            leave_rule="Sunday chhutti",
+            payout_cycle="Saturday",
+            phone="",
+            total_days=1.0,
+            total_earnings=650.0,
+            total_parts=180.0,
+            total_advances=200.0,
+            total_payments=0.0,
+            net_pending=630.0,
+            entries=[],
+        ),
+        2: ClientDueSummary(
+            card_id=2,
+            client_name="Sharma Electronics",
+            trade="Electrical",
+            daily_rate=800.0,
+            leave_rule="None",
+            payout_cycle="Per job",
+            phone="",
+            total_days=1.5,
+            total_earnings=1200.0,
+            total_parts=0.0,
+            total_advances=0.0,
+            total_payments=0.0,
+            net_pending=1200.0,
+            entries=[],
+        ),
+        3: ClientDueSummary(
+            card_id=3,
+            client_name="Sharma ji (Flat 302)",
+            trade="Plumbing",
+            daily_rate=700.0,
+            leave_rule="None",
+            payout_cycle="Monthly",
+            phone="",
+            total_days=0.0,
+            total_earnings=0.0,
+            total_parts=0.0,
+            total_advances=0.0,
+            total_payments=0.0,
+            net_pending=1200.0,
+            entries=[],
+        ),
+    }
+
+    # Exact client due query
+    q1 = parse_voice_command("Ramesh ji ka kitna baaki hai?", "hinglish", sample_cards, dues_by_card, 1850.0)
+    assert q1.intent == "query"
+    assert q1.status == "query"
+    assert q1.query_type == "client_due"
+    assert q1.card_id == 1
+    assert q1.query_amount == 630.0
+    assert q1.speech_text and "630" in q1.speech_text
+
+    # Ambiguous client query triggers disambiguation with query intent
+    q2 = parse_voice_command("Sharma ji ka kitna baaki hai?", "hinglish", sample_cards, dues_by_card, 1850.0)
+    assert q2.intent == "query"
+    assert q2.status == "needs_disambiguation"
+    assert len(q2.candidates) == 2
+
+    # Earnings summary query ("Aaj kitna kamaya?")
+    q3 = parse_voice_command("Aaj kitna kamaya?", "hi", sample_cards, dues_by_card, 1850.0)
+    assert q3.intent == "query"
+    assert q3.status == "query"
+    assert q3.query_type == "earnings_summary"
+    assert q3.query_amount == 1850.0
+
+    # Total pending breakdown query
+    q4 = parse_voice_command("Mera kul kitna baaki hai?", "hinglish", sample_cards, dues_by_card, 1850.0)
+    assert q4.intent == "query"
+    assert q4.status == "query"
+    assert q4.query_amount == 3030.0
+    assert "Ramesh" in (q4.speech_text or "")
+
+
+def test_hindi_gender_agreement_and_unseen_client(sample_cards):
+    # Grammatically proper feminine/masculine Hindi nouns
+    res = parse_voice_command(
+        "आज रमेश जी के यहाँ पूरा दिन काम, 200 खर्ची लिया, और 180 का ब्रश खरीदा",
+        "hi",
+        sample_cards,
+    )
+    assert res.speech_text
+    assert "रुपये की कमाई जुड़ी है" in res.speech_text
+    assert "रुपये की खर्ची कटी है" in res.speech_text
+    assert "रुपये का ब्रश जुड़ा है" in res.speech_text
+
+    # Smart unmatched / new client handling (creates work_card_draft + entry seamlessly)
+    unseen = parse_voice_command("आज गुप्ता जी के यहाँ 800 रुपये का काम किया", "hi", sample_cards)
+    assert unseen.status == "parsed"
+    assert unseen.uncertain_field is None
+    assert unseen.work_card_draft is not None
+    assert "Gupta" in unseen.work_card_draft.client_name
+    assert unseen.items[0].amount == 800.0
+
+
+def test_tts_persona_mapping():
+    from tts_engine import VOICE_PERSONAS, get_neural_voice_id
+
+    assert get_neural_voice_id("hi", "female") == "hi-IN-SwaraNeural"
+    assert get_neural_voice_id("hi", "male") == "hi-IN-MadhurNeural"
+    assert get_neural_voice_id("hinglish", "female") == "hi-IN-SwaraNeural"
+    assert get_neural_voice_id("hinglish", "male") == "hi-IN-MadhurNeural"
+    assert get_neural_voice_id("en", "male") == "en-IN-PrabhatNeural"
+    assert len(VOICE_PERSONAS) == 10
+
+
+def test_nbest_rescoring_and_asr_repair(sample_cards):
+    # 1. N-Best rescoring prefers domain-correct alternative over non-domain mishearing
+    res = parse_voice_command(
+        "Ramesh ji ko 600 catchy diya",
+        "hinglish",
+        sample_cards,
+        alternatives=["Ramesh ji ko 600 kharchi diya"],
+    )
+    assert res.status == "parsed"
+    assert res.matched_card is not None and res.matched_card.client_name == "Ramesh ji"
+    assert any(i.entry_type == "advance" and i.amount == 600.0 for i in res.items)
+
+    # 2. Context-aware ASR confusion repair + multi-intent + self-correction
+    rep = parse_voice_command(
+        "Aaj Ramesh ji ke yahan dead din kaam, 500 nahi 600 catchy liya, aur 280 ka salmon kharida",
+        "hinglish",
+        sample_cards,
+    )
+    assert rep.status == "parsed"
+    assert len(rep.items) == 3
+    earning = next(i for i in rep.items if i.entry_type == "earning")
+    advance = next(i for i in rep.items if i.entry_type == "advance")
+    parts = next(i for i in rep.items if i.entry_type == "parts")
+    assert earning.days == 1.5
+    assert earning.amount == 975.0
+    assert advance.amount == 600.0
+    assert parts.amount == 280.0
+    assert len(rep.corrections) == 1
+    assert rep.corrections[0].original == 500.0
+    assert rep.corrections[0].corrected == 600.0
+
+    # 3. Native Devanagari digits + Devanagari spoken Hindi
+    dev_digits = parse_voice_command(
+        "रमेश जी के यहाँ डेढ़ दिन काम और ५०० नहीं ६०० खर्ची लिया",
+        "hi",
+        sample_cards,
+    )
+    assert dev_digits.status == "parsed"
+    assert dev_digits.matched_card is not None
+    assert dev_digits.matched_card.client_name == "Ramesh ji"
+    assert any(i.entry_type == "advance" and i.amount == 600.0 for i in dev_digits.items)
+
+    # 4. Fuzzy phonetic client matching + Devanagari disambiguation
+    fuzzy = parse_voice_command("Ramish ji ke yahan 400 advance liya", "hinglish", sample_cards)
+    assert fuzzy.status == "parsed"
+    assert fuzzy.matched_card is not None and fuzzy.matched_card.client_name == "Ramesh ji"
+
+    dis = parse_voice_command("शर्मा जी के यहाँ 500 काम", "hi", sample_cards)
+    assert dis.status == "needs_disambiguation"
+    assert len(dis.candidates) == 2
+
+    # 5. Indian compound fractions
+    from parser import normalize_indian_numbers
+
+    assert normalize_indian_numbers("सवा सौ") == "125"
+    assert normalize_indian_numbers("डेढ़ हज़ार") == "1500"
+    assert normalize_indian_numbers("ढाई सौ") == "250"
+    assert normalize_indian_numbers("पौने दो हज़ार") == "1750"
+
+
+def test_multilingual_indic_transliteration_and_rapidfuzz(sample_cards):
+    # Tamil, Telugu, Devanagari, and misspelled Latin names should all match Ramesh ji cleanly
+    tamil_res = parse_voice_command("ரமேஷ் 650 work done", "ta", sample_cards)
+    assert tamil_res.matched_card is not None
+    assert tamil_res.matched_card.client_name == "Ramesh ji"
+
+    telugu_res = parse_voice_command("రమేష్ 500 kharchi liya", "te", sample_cards)
+    assert telugu_res.matched_card is not None
+    assert telugu_res.matched_card.client_name == "Ramesh ji"
+
+    bengali_res = parse_voice_command("রমেশ জি ৭০০", "bn", sample_cards)
+    assert bengali_res.matched_card is not None
+    assert bengali_res.matched_card.client_name == "Ramesh ji"
+
+    # RapidFuzz typo tolerance ("Varma ji" -> "Verma ji", without colliding with Sharma)
+    cards_with_verma = list(sample_cards) + [
+        WorkCardOut(
+            id=4,
+            client_name="Verma ji",
+            trade="Carpentry",
+            daily_rate=750.0,
+            leave_rule="None",
+            payout_cycle="Weekly",
+            phone="+919800112233",
+            created_at="2026-01-01 10:00:00",
+        )
+    ]
+    verma_res = parse_voice_command("Varma ji 900 work", "hinglish", cards_with_verma)
+    assert verma_res.matched_card is not None
+    assert verma_res.matched_card.client_name == "Verma ji"
+
+    # Fuzzy "Sharma Electrics" -> "Sharma Electronics" without triggering Flat 302
+    elec_res = parse_voice_command("Sharma Electrics 800 kaam", "hinglish", sample_cards)
+    assert elec_res.status == "parsed"
+    assert elec_res.matched_card is not None
+    assert elec_res.matched_card.client_name == "Sharma Electronics"
+
+
+def test_spoken_relative_dates_and_kharch_repair(sample_cards):
+    from datetime import datetime, timedelta
+
+    res_kal = parse_voice_command("कल रमेश जी के यहाँ 500 खर्च लिया", "hi", sample_cards)
+    assert res_kal.status == "parsed"
+    assert res_kal.matched_card is not None and res_kal.matched_card.client_name == "Ramesh ji"
+    assert any(i.entry_type == "advance" and i.amount == 500.0 for i in res_kal.items)
+    expected_yest = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+    assert any(expected_yest in i.note for i in res_kal.items)
+
+    res_parso = parse_voice_command("परसों रमेश जी 650 काम", "hi", sample_cards)
+    expected_parso = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d")
+    assert any(expected_parso in i.note for i in res_parso.items)
+
+    res_en = parse_voice_command("Yesterday Ramesh ji 400 advance liya", "en", sample_cards)
+    assert any(expected_yest in i.note for i in res_en.items)
+
+
+def test_all_five_scam_families_and_non_bank_guard():
+    # 1. UPI Collect / Enter PIN trap
+    s1 = analyze_bank_sms("UPI Collect Request Rs. 4,500 from KYC-Verify. Enter UPI PIN to receive.", "hinglish", [])
+    assert s1["is_scam"] is True and s1["category"] == "scam" and s1["amount"] == 4500.0
+
+    # 2. Wrongly-credited money + refund trap
+    s2 = analyze_bank_sms("Bhai galti se 2000 send ho gaya hai, please refund back to 9876543210@ybl", "hinglish", [])
+    assert s2["is_scam"] is True and s2["category"] == "scam"
+
+    # 3. KYC / SIM / Electricity block + short link
+    s3 = analyze_bank_sms("Alert: Your SBI KYC expired and SIM card will be blocked tonight. Update bit.ly/kyc-now", "en", [])
+    assert s3["is_scam"] is True and s3["category"] == "scam"
+
+    # 4. Remote screen-sharing app scam
+    s4 = analyze_bank_sms("Download AnyDesk QuickSupport and share 9 digit code for bank refund Rs 3000", "hinglish", [])
+    assert s4["is_scam"] is True and s4["category"] == "scam"
+
+    # 5. Fake government / lottery registration fee trap
+    s5 = analyze_bank_sms("Congratulations! KBC Lottery Rs 25000 approved. Pay registration fee Rs 999 for e-Shram bonus", "hinglish", [])
+    assert s5["is_scam"] is True and s5["category"] == "scam"
+
+    # 6. Random non-bank screenshot text must be strictly rejected
+    nb = analyze_bank_sms("Good evening 08:28 Search Google New Tab WhatsApp Chats Settings", "hinglish", [])
+    assert nb["category"] == "not_bank"
+    assert nb["amount"] is None
+    assert nb["is_scam"] is False
