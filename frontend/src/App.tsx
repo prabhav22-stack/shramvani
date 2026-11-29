@@ -326,15 +326,20 @@ export default function App() {
         api.listBankAlerts(),
         api.getProfile().catch(() => null),
       ]);
+      // Vercel's temporary SQLite database can return an empty card list from
+      // a different serverless instance. Keep the browser's known cards in
+      // that case; explicit reset/undo flows update the cache before refresh.
+      const cachedCards = readOfflineDataCache()?.workCards || [];
+      const visibleWorkCards = wc.length === 0 && cachedCards.length > 0 ? cachedCards : wc;
       setHealth(h);
-      setWorkCards(wc);
+      setWorkCards(visibleWorkCards);
       setLedgerEntries(le);
       setDues(d);
       setBankAlerts(ba);
       try {
         safeLocalSet(
           LS_DATA_CACHE_KEY,
-          JSON.stringify({ workCards: wc, ledgerEntries: le, dues: d, bankAlerts: ba })
+          JSON.stringify({ workCards: visibleWorkCards, ledgerEntries: le, dues: d, bankAlerts: ba })
         );
       } catch {
         // ignore quota errors
@@ -414,6 +419,20 @@ export default function App() {
     const { entryIds, cardIdCreated } = toast.undoData;
     setToast(null);
     await api.undoLedger({ entry_ids: entryIds, card_id_created: cardIdCreated });
+    if (cardIdCreated !== null) {
+      const cached = readOfflineDataCache();
+      const remainingCards = (cached?.workCards || []).filter((card) => card.id !== cardIdCreated);
+      setWorkCards((current) => current.filter((card) => card.id !== cardIdCreated));
+      safeLocalSet(
+        LS_DATA_CACHE_KEY,
+        JSON.stringify({
+          workCards: remainingCards,
+          ledgerEntries: cached?.ledgerEntries || [],
+          dues: cached?.dues || null,
+          bankAlerts: cached?.bankAlerts || [],
+        })
+      );
+    }
     await refreshData();
   };
 
