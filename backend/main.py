@@ -1,0 +1,618 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import logging
+import os
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List
+
+import httpx
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from bank_analyzer import analyze_bank_sms
+from database import db_session, init_db, reset_db
+from models import (
+    BankAlertOut,
+    BankAnalyzeRequest,
+    ClientDueSummary,
+    DuesResponse,
+    HealthResponse,
+    IncomePassbookSummary,
+    LedgerConfirmRequest,
+    LedgerEntryOut,
+    LedgerUndoRequest,
+    MarkPaidRequest,
+    TTSRequest,
+    VoiceParseRequest,
+    VoiceParseResponse,
+    WorkCardCreate,
+    WorkCardOut,
+    WorkerProfileModel,
+)
+from ocr_engine import extract_text_from_image_bytes
+from parser import parse_voice_command
+from tts_engine import prewarm_tts_cache, synthesize_speech
+
+init_db()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.create_task(prewarm_tts_cache())
+    try:
+        yield
+    finally:
+        if not task.done():
+            task.cancel()
+
+
+app = FastAPI(title="ShramVani API", version="1.0.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _fetch_work_cards() -> List[WorkCardOut]:
+    with db_session() as conn:
+        rows = conn.execute("SELECT * FROM work_cards ORDER BY id DESC").fetchall()
+        return [WorkCardOut(**dict(r)) for r in rows]
+
+
+def _fetch_ledger_entries() -> List[LedgerEntryOut]:
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT l.*, w.client_name, w.trade
+            FROM ledger_entries l
+            JOIN work_cards w ON w.id = l.card_id
+            ORDER BY l.id DESC
+            """
+        ).fetchall()
+        return [LedgerEntryOut(**dict(r)) for r in rows]
+
+
+def _compute_dues() -> DuesResponse:
+    cards = _fetch_work_cards()
+    entries = _fetch_ledger_entries()
+
+    entries_by_card: Dict[int, List[LedgerEntryOut]] = {c.id: [] for c in cards}
+    for e in entries:
+        entries_by_card.setdefault(e.card_id, []).append(e)
+
+    clients: List[ClientDueSummary] = []
+    total_confirmed_earnings = 0.0
+    total_parts_reimbursed = 0.0
+    total_verified_jobs = 0
+
+    for c in cards:
+        c_entries = entries_by_card.get(c.id, [])
+        t_days = sum(float(e.days or 0.0) for e in c_entries if e.entry_type == "earning")
+        t_earn = sum(float(e.amount) for e in c_entries if e.entry_type == "earning")
+        t_parts = sum(float(e.amount) for e in c_entries if e.entry_type == "parts")
+        t_adv = sum(float(e.amount) for e in c_entries if e.entry_type == "advance")
+        t_pay = sum(float(e.amount) for e in c_entries if e.entry_type == "payment")
+        net = round(t_earn + t_parts - t_adv - t_pay, 2)
+
+        total_confirmed_earnings += t_earn
+        total_parts_reimbursed += t_parts
+        total_verified_jobs += sum(1 for e in c_entries if e.entry_type == "earning")
+
+        clients.append(
+            ClientDueSummary(
+                card_id=c.id,
+                client_name=c.client_name,
+                trade=c.trade,
+                daily_rate=c.daily_rate,
+                leave_rule=c.leave_rule,
+                payout_cycle=c.payout_cycle,
+                phone=c.phone,
+                total_days=round(t_days, 2),
+                total_earnings=round(t_earn, 2),
+                total_parts=round(t_parts, 2),
+                total_advances=round(t_adv, 2),
+                total_payments=round(t_pay, 2),
+                net_pending=net,
+                entries=c_entries,
+            )
+        )
+
+    month_label = datetime.now().strftime("%B %Y")
+    passbook = IncomePassbookSummary(
+        month_label=month_label,
+        total_confirmed_earnings=round(total_confirmed_earnings, 2),
+        total_parts_reimbursed=round(total_parts_reimbursed, 2),
+        total_verified_jobs=total_verified_jobs,
+        active_clients=len(cards),
+    )
+    return DuesResponse(clients=clients, income_passbook=passbook)
+
+
+@app.get("/api/health", response_model=HealthResponse)
+def health_check() -> HealthResponse:
+    api_key_set = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    return HealthResponse(
+        status="ok",
+        engine="gemini" if api_key_set else "local",
+        api_key_set=api_key_set,
+        details={
+            "voice_mode": "gemini_enhanced" if api_key_set else "deterministic_local",
+            "ocr": "rapidocr",
+            "tts": "edge-tts",
+            "parser": "local-indic-rapidfuzz",
+        },
+    )
+
+
+@app.get("/api/work-cards", response_model=List[WorkCardOut])
+def list_work_cards() -> List[WorkCardOut]:
+    return _fetch_work_cards()
+
+
+@app.post("/api/work-cards", response_model=WorkCardOut)
+def create_work_card(payload: WorkCardCreate) -> WorkCardOut:
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO work_cards (client_name, trade, daily_rate, leave_rule, payout_cycle, phone)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.client_name.strip(),
+                payload.trade.strip(),
+                float(payload.daily_rate),
+                payload.leave_rule.strip() or "None",
+                payload.payout_cycle.strip() or "Weekly",
+                payload.phone.strip(),
+            ),
+        )
+        row = conn.execute("SELECT * FROM work_cards WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return WorkCardOut(**dict(row))
+
+
+@app.get("/api/ledger", response_model=List[LedgerEntryOut])
+def list_ledger() -> List[LedgerEntryOut]:
+    return _fetch_ledger_entries()
+
+
+@app.post("/api/ledger/confirm")
+def confirm_ledger(payload: LedgerConfirmRequest) -> Dict[str, object]:
+    created_card: WorkCardOut | None = None
+    created_entries: List[LedgerEntryOut] = []
+
+    with db_session() as conn:
+        if payload.work_card is not None:
+            cur = conn.execute(
+                """
+                INSERT INTO work_cards (client_name, trade, daily_rate, leave_rule, payout_cycle, phone)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    payload.work_card.client_name.strip(),
+                    payload.work_card.trade.strip(),
+                    float(payload.work_card.daily_rate),
+                    payload.work_card.leave_rule.strip() or "None",
+                    payload.work_card.payout_cycle.strip() or "Weekly",
+                    payload.work_card.phone.strip(),
+                ),
+            )
+            row = conn.execute("SELECT * FROM work_cards WHERE id = ?", (cur.lastrowid,)).fetchone()
+            created_card = WorkCardOut(**dict(row))
+
+        for item in payload.items:
+            target_card_id = item.card_id or (created_card.id if created_card else None)
+            if target_card_id is None:
+                raise HTTPException(status_code=400, detail="Missing card_id for ledger item")
+
+            cur = conn.execute(
+                """
+                INSERT INTO ledger_entries (card_id, entry_type, amount, days, note, status)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    target_card_id,
+                    item.entry_type,
+                    float(item.amount),
+                    item.days,
+                    item.note.strip(),
+                    item.status,
+                ),
+            )
+            row = conn.execute(
+                """
+                SELECT l.*, w.client_name, w.trade
+                FROM ledger_entries l
+                JOIN work_cards w ON w.id = l.card_id
+                WHERE l.id = ?
+                """,
+                (cur.lastrowid,),
+            ).fetchone()
+            created_entries.append(LedgerEntryOut(**dict(row)))
+
+    return {"ok": True, "work_card": created_card, "entries": created_entries}
+
+
+def _fetch_today_earnings() -> float:
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT COALESCE(SUM(amount), 0.0) AS total
+            FROM ledger_entries
+            WHERE entry_type = 'earning'
+              AND date(created_at) = date('now', 'localtime')
+            """
+        ).fetchone()
+        return float(row["total"]) if row else 0.0
+
+
+@app.post("/api/voice/parse", response_model=VoiceParseResponse)
+def voice_parse(payload: VoiceParseRequest) -> VoiceParseResponse:
+    cards = _fetch_work_cards()
+    dues = _compute_dues()
+    dues_map = {c.card_id: c for c in dues.clients}
+    return parse_voice_command(
+        transcript=payload.transcript,
+        language=payload.language,
+        cards=cards,
+        dues_by_card=dues_map,
+        today_earnings=_fetch_today_earnings(),
+        voice_gender=payload.voice_gender,
+        alternatives=payload.alternatives,
+    )
+
+
+@app.post("/api/voice/transcribe")
+async def transcribe_voice_audio(request: Request) -> Dict[str, object]:
+    """
+    Optional cloud audio transcription upgrade when GEMINI_API_KEY is configured.
+    Returns {available: false} gracefully in zero-API-key mode.
+    """
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not gemini_key:
+        return {"available": False, "transcript": ""}
+
+    try:
+        form = await request.form()
+        upload = form.get("file") or form.get("audio")
+        if upload is None or not hasattr(upload, "read"):
+            return {"available": True, "transcript": ""}
+        audio_bytes = await upload.read()
+        mime_type = getattr(upload, "content_type", None) or "audio/webm"
+        b64 = base64.b64encode(audio_bytes).decode("ascii")
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"gemini-2.0-flash:generateContent?key={gemini_key}"
+        )
+        body = {
+            "contents": [
+                {
+                    "parts": [
+                        {
+                            "text": (
+                                "Transcribe this Indian worker voice memo accurately "
+                                "(Hindi/Hinglish/regional + numbers). Output only the spoken transcript."
+                            )
+                        },
+                        {"inline_data": {"mime_type": mime_type, "data": b64}},
+                    ]
+                }
+            ]
+        }
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(url, json=body)
+            if resp.is_success:
+                data = resp.json()
+                text = (
+                    data.get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [{}])[0]
+                    .get("text", "")
+                    .strip()
+                )
+                return {"available": True, "transcript": text}
+    except Exception as exc:
+        logger.warning("Optional cloud audio transcribe failed: %s", exc)
+    return {"available": True, "transcript": ""}
+
+
+@app.get("/api/profile", response_model=WorkerProfileModel)
+def get_profile() -> WorkerProfileModel:
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT name, trade, upi_id, eshram_uan FROM worker_profile WHERE id = 1"
+        ).fetchone()
+        if not row:
+            return WorkerProfileModel()
+        return WorkerProfileModel(**dict(row))
+
+
+@app.post("/api/profile", response_model=WorkerProfileModel)
+def save_profile(payload: WorkerProfileModel) -> WorkerProfileModel:
+    cleaned = WorkerProfileModel(
+        name=payload.name.strip(),
+        trade=payload.trade.strip() or "Karigar",
+        upi_id=payload.upi_id.strip() or "rajesh@upi",
+        eshram_uan=payload.eshram_uan.strip()[:16],
+    )
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO worker_profile (id, name, trade, upi_id, eshram_uan)
+            VALUES (1, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                trade = excluded.trade,
+                upi_id = excluded.upi_id,
+                eshram_uan = excluded.eshram_uan
+            """,
+            (cleaned.name, cleaned.trade, cleaned.upi_id, cleaned.eshram_uan),
+        )
+    return cleaned
+
+
+@app.get("/api/dues", response_model=DuesResponse)
+def get_dues() -> DuesResponse:
+    return _compute_dues()
+
+
+@app.post("/api/dues/{card_id}/mark-paid")
+def mark_due_paid(card_id: int, payload: MarkPaidRequest) -> Dict[str, object]:
+    dues = _compute_dues()
+    target = next((c for c in dues.clients if c.card_id == card_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Work card not found")
+
+    pay_amount = float(payload.amount) if payload.amount is not None else max(0.0, target.net_pending)
+    if pay_amount <= 0:
+        raise HTTPException(status_code=400, detail="No pending amount to mark as paid")
+
+    note = payload.note or f"Settlement payment received ({target.client_name})"
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO ledger_entries (card_id, entry_type, amount, days, note, status)
+            VALUES (?, 'payment', ?, NULL, ?, 'paid')
+            """,
+            (card_id, pay_amount, note),
+        )
+        row = conn.execute(
+            """
+            SELECT l.*, w.client_name, w.trade
+            FROM ledger_entries l
+            JOIN work_cards w ON w.id = l.card_id
+            WHERE l.id = ?
+            """,
+            (cur.lastrowid,),
+        ).fetchone()
+
+    return {"ok": True, "entry": LedgerEntryOut(**dict(row))}
+
+
+@app.get("/api/bank/alerts", response_model=List[BankAlertOut])
+def list_bank_alerts() -> List[BankAlertOut]:
+    dues = _compute_dues()
+    dues_map = {c.card_id: c for c in dues.clients}
+    with db_session() as conn:
+        rows = conn.execute("SELECT * FROM bank_alerts ORDER BY id DESC").fetchall()
+        results: List[BankAlertOut] = []
+        for r in rows:
+            d = dict(r)
+            mcid = d.get("matched_card_id")
+            due_info = dues_map.get(mcid) if mcid else None
+            results.append(
+                BankAlertOut(
+                    id=d["id"],
+                    raw_text=d["raw_text"],
+                    category=d["category"],
+                    amount=d["amount"],
+                    plain_summary=d["plain_summary"],
+                    is_scam=bool(d["is_scam"]),
+                    matched_card_id=mcid,
+                    matched_client_name=due_info.client_name if due_info else None,
+                    matched_pending_amount=due_info.net_pending if due_info else None,
+                    created_at=d["created_at"],
+                )
+            )
+        return results
+
+
+logger = logging.getLogger("shramvani.api")
+
+
+def _persist_or_return_bank_alert(
+    raw_text: str,
+    analysis: Dict[str, object],
+) -> BankAlertOut:
+    # Do NOT pollute alert history with random / non-bank screenshots
+    if analysis["category"] == "not_bank":
+        return BankAlertOut(
+            id=0,
+            raw_text=raw_text.strip(),
+            category="not_bank",
+            amount=None,
+            plain_summary=str(analysis["plain_summary"]),
+            speech_text=str(analysis.get("speech_text") or analysis["plain_summary"]),
+            is_scam=False,
+            matched_card_id=None,
+            matched_client_name=None,
+            matched_pending_amount=None,
+            created_at=datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+        )
+
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO bank_alerts (raw_text, category, amount, plain_summary, is_scam, matched_card_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                raw_text.strip(),
+                analysis["category"],
+                analysis["amount"],
+                analysis["plain_summary"],
+                1 if analysis["is_scam"] else 0,
+                analysis["matched_card_id"],
+            ),
+        )
+        row = conn.execute("SELECT * FROM bank_alerts WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+    return BankAlertOut(
+        id=row["id"],
+        raw_text=row["raw_text"],
+        category=row["category"],
+        amount=row["amount"],
+        plain_summary=row["plain_summary"],
+        speech_text=str(analysis.get("speech_text") or row["plain_summary"]),
+        is_scam=bool(row["is_scam"]),
+        matched_card_id=analysis["matched_card_id"],  # type: ignore[arg-type]
+        matched_client_name=analysis["matched_client_name"],  # type: ignore[arg-type]
+        matched_pending_amount=analysis["matched_pending_amount"],  # type: ignore[arg-type]
+        created_at=row["created_at"],
+    )
+
+
+@app.post("/api/bank/analyze", response_model=BankAlertOut)
+def analyze_bank(payload: BankAnalyzeRequest) -> BankAlertOut:
+    dues = _compute_dues()
+    analysis = analyze_bank_sms(
+        sms_text=payload.sms_text,
+        language=payload.language,
+        dues=dues.clients,
+        question=payload.question,
+    )
+    return _persist_or_return_bank_alert(payload.sms_text, analysis)
+
+
+@app.post("/api/bank/analyze-image", response_model=BankAlertOut)
+async def analyze_bank_image(
+    file: UploadFile = File(...),
+    language: str = Form("hinglish"),
+    question: str = Form(""),
+    voice_gender: str = Form("female"),
+) -> BankAlertOut:
+    """
+    Analyze an uploaded bank/UPI screenshot image using server-side RapidOCR (PP-OCRv4 ONNX).
+    Zero API keys required. Does NOT save unreadable or random non-bank images to SQLite.
+    """
+    content_type = (file.content_type or "").lower()
+    filename_low = (file.filename or "").lower()
+    if content_type and not content_type.startswith("image/") and not filename_low.endswith(
+        (".png", ".jpg", ".jpeg", ".webp")
+    ):
+        raise HTTPException(status_code=400, detail="Only image screenshots are supported")
+
+    image_bytes = await file.read()
+    if len(image_bytes) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Screenshot too large (max 8MB)")
+
+    try:
+        ocr_result = extract_text_from_image_bytes(image_bytes)
+    except Exception as exc:
+        logger.warning("RapidOCR failed on uploaded image: %s", exc)
+        ocr_result = {"text": "", "avg_confidence": 0.0, "line_count": 0}
+
+    extracted = str(ocr_result.get("text") or "").strip()
+    if not extracted or len(extracted) < 10:
+        unreadable_msg = (
+            "फोटो साफ नहीं दिख रही है जी। कृपया बैंक मैसेज का साफ और पूरा स्क्रीनशॉट दोबारा अपलोड करें।"
+            if language in ("hi", "hinglish")
+            else "Could not read the image clearly. Please upload a sharper, complete screenshot of the bank message."
+        )
+        return BankAlertOut(
+            id=0,
+            raw_text="",
+            category="unreadable",
+            amount=None,
+            plain_summary=unreadable_msg,
+            speech_text=unreadable_msg,
+            is_scam=False,
+            matched_card_id=None,
+            matched_client_name=None,
+            matched_pending_amount=None,
+            created_at=datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+        )
+
+    dues = _compute_dues()
+    analysis = analyze_bank_sms(
+        sms_text=extracted,
+        language=language,
+        dues=dues.clients,
+        question=question.strip() or None,
+    )
+    return _persist_or_return_bank_alert(extracted, analysis)
+
+
+@app.post("/api/demo/reset")
+def demo_reset() -> Dict[str, object]:
+    reset_db()
+    return {"ok": True, "message": "Demo data reset cleanly"}
+
+
+@app.post("/api/ledger/undo")
+def undo_ledger(payload: LedgerUndoRequest) -> Dict[str, object]:
+    with db_session() as conn:
+        for entry_id in payload.entry_ids:
+            conn.execute("DELETE FROM ledger_entries WHERE id = ?", (entry_id,))
+        if payload.card_id_created is not None:
+            conn.execute("DELETE FROM work_cards WHERE id = ?", (payload.card_id_created,))
+    return {"ok": True}
+
+
+@app.delete("/api/ledger/{entry_id}")
+def delete_ledger_entry(entry_id: int) -> Dict[str, object]:
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM ledger_entries WHERE id = ?", (entry_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Ledger entry not found")
+    return {"ok": True, "deleted_id": entry_id}
+
+
+@app.post("/api/tts")
+async def generate_tts(payload: TTSRequest) -> Response:
+    try:
+        audio_bytes, voice_id = await synthesize_speech(
+            text=payload.text,
+            language=payload.language,
+            voice_gender=payload.voice_gender,
+            speed=payload.speed,
+            urgent=payload.urgent,
+        )
+        return Response(
+            content=audio_bytes,
+            media_type="audio/mpeg",
+            headers={
+                "Cache-Control": "public, max-age=3600",
+                "X-TTS-Engine": "edge-tts-neural",
+                "X-TTS-Voice": voice_id,
+            },
+        )
+    except Exception as exc:
+        logger.error("Neural TTS synthesis failed for lang=%s: %s", payload.language, exc)
+        raise HTTPException(status_code=503, detail=f"Neural TTS unavailable: {exc}") from exc
+
+
+# Mount built frontend SPA when present
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if FRONTEND_DIST.exists() and (FRONTEND_DIST / "index.html").exists():
+    assets_dir = FRONTEND_DIST / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    @app.get("/{full_path:path}")
+    def serve_spa(full_path: str) -> FileResponse:
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API endpoint not found")
+        target = FRONTEND_DIST / full_path
+        if full_path and target.exists() and target.is_file():
+            return FileResponse(str(target))
+        return FileResponse(str(FRONTEND_DIST / "index.html"))
