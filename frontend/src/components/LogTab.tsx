@@ -1249,7 +1249,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                 )}
               </div>
 
-              <div className="flex overflow-x-auto gap-2.5 pb-1 snap-x no-scrollbar">
+              <div className="max-h-[260px] overflow-y-auto overscroll-contain space-y-2 pr-1 pb-1">
                 {workCards.map((card) => {
                   const active = selectedFilterCardId === card.id;
                   const tradeMeta = getTradeMeta(card.trade, language);
@@ -1268,7 +1268,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                           setSelectedFilterCardId(active ? null : card.id);
                         }
                       }}
-                      className={`min-w-[214px] max-w-[228px] h-[86px] shrink-0 snap-start rounded-[16px] px-3 py-2 border transition-colors cursor-pointer flex flex-col justify-between ${
+                      className={`w-full min-h-[86px] rounded-[16px] px-3 py-2 border transition-colors cursor-pointer flex flex-col justify-between ${
                         active
                           ? "bg-[#EFF6FF] border-[#1D4ED8]"
                           : "bg-white border-[#E2E8F0] hover:border-[#1D4ED8]/50"
