@@ -313,7 +313,7 @@ export function useVoice({
     (
       text: string,
       overrideLang?: LanguageCode,
-      opts?: { urgent?: boolean; onDone?: () => void }
+      opts?: { urgent?: boolean; onDone?: () => void; preferBrowser?: boolean }
     ) => {
       if (!text.trim()) {
         opts?.onDone?.();
@@ -332,6 +332,8 @@ export function useVoice({
         voiceGender,
         voiceSpeed,
         urgent: opts?.urgent,
+        preferBrowser: opts?.preferBrowser,
+        voiceWaitMs: opts?.preferBrowser ? 150 : undefined,
         muted,
         offline,
         audioElement: audioElRef.current,

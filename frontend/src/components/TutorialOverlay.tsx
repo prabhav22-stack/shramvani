@@ -125,13 +125,8 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({
     if (!open) return;
     onStopSpeaking();
     if (!audioEnabled) return;
-    const timer = window.setTimeout(() => {
-      onSpeak(spokenText);
-    }, 180);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [open, safeIndex, language, voiceGender, audioEnabled]);
+    onSpeak(spokenText);
+  }, [open, safeIndex, language, voiceGender, audioEnabled, onSpeak, onStopSpeaking, spokenText]);
 
   if (!open) return null;
 

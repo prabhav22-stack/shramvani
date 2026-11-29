@@ -494,11 +494,16 @@ export default function App() {
     (
       text: string,
       overrideLang?: LanguageCode,
-      opts?: { urgent?: boolean; onDone?: () => void }
+      opts?: { urgent?: boolean; onDone?: () => void; preferBrowser?: boolean }
     ) => {
       speak(normalizeHindiAssistantSpeech(text), overrideLang, opts);
     },
     [activeGender, speak]
+  );
+
+  const speakTutorial = useCallback(
+    (text: string) => speakWithGender(text, activeLanguage, { preferBrowser: true }),
+    [activeLanguage, speakWithGender]
   );
 
   const handleToggleMute = useCallback(() => {
@@ -1449,7 +1454,7 @@ export default function App() {
               language={activeLanguage}
               voiceGender={activeGender}
               containerRef={frameRef}
-              onSpeak={(txt) => speakWithGender(txt)}
+              onSpeak={speakTutorial}
               onStopSpeaking={stopSpeaking}
               onSkip={handleSkipTutorial}
               onLoadSampleAndStart={handleTutorialLoadSample}

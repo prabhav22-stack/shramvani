@@ -364,6 +364,8 @@ export function speakSmart(
     urgent?: boolean;
     muted?: boolean;
     offline?: boolean;
+    preferBrowser?: boolean;
+    voiceWaitMs?: number;
     browserFallback?: boolean;
     audioElement?: HTMLAudioElement | null;
     onSourceResolved?: (source: string) => void;
@@ -420,16 +422,18 @@ export function speakSmart(
       options.onDone?.();
       return;
     }
-    options.onSourceResolved?.("Offline Fallback");
+    options.onSourceResolved?.(options.preferBrowser ? "Browser Voice" : "Offline Fallback");
     fallbackHandle = speakBrowserChunked(rawText, lang, {
       urgent: options.urgent,
       muted: options.muted,
+      voiceGender: gender,
+      voiceWaitMs: options.voiceWaitMs,
       onStart: options.onStart,
       onDone: options.onDone,
     });
   };
 
-  if (options.offline) {
+  if (options.offline || options.preferBrowser) {
     startBrowserFallback();
     return { cancel: cancelAll };
   }
@@ -514,6 +518,8 @@ export function speakBrowserChunked(
   options: {
     urgent?: boolean;
     muted?: boolean;
+    voiceGender?: VoiceGender;
+    voiceWaitMs?: number;
     onStart?: () => void;
     onDone?: () => void;
   } = {}
@@ -552,15 +558,12 @@ export function speakBrowserChunked(
   }
 
   const run = async () => {
-    await waitForVoices(900);
+    await waitForVoices(options.voiceWaitMs ?? 900);
     if (cancelled) return;
 
-    await new Promise((r) => {
-      breathTimer = window.setTimeout(r, 70);
-    });
-    if (cancelled) return;
-
-    const voice = selectBestVoice(lang);
+    const voice = options.voiceGender
+      ? selectDemoPersonaVoice(lang, options.voiceGender === "male" ? "worker" : "assistant") || selectBestVoice(lang)
+      : selectBestVoice(lang);
     const meta = getLanguageMeta(lang);
     const baseRate = lang === "en" || lang === "hinglish" ? 0.96 : 0.93;
     const rate = options.urgent ? 0.95 : baseRate;

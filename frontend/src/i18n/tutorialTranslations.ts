@@ -66,13 +66,13 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
         title: "ऊपरी पट्टी: भाषा, प्रोफ़ाइल और बड़े अक्षर",
         bullets: [
           "यहाँ से कभी भी अपनी भाषा, नाम, काम और UPI ID बदलें।",
-          "A+ बटन से अक्षर बड़े करें, और 'डेमो' से अभ्यास करें।",
+          "A+ बटन से अक्षर बड़े करें। डेमो केवल इस प्रोटोटाइप और इसकी सुविधाओं को जाँचने के लिए है।",
           "ऊपर दिखता है कि ऐप ऑनलाइन है या ऑफलाइन सुरक्षित मोड में।",
         ],
         spokenFemale:
-          "सबसे ऊपर की पट्टी से आप कभी भी अपनी भाषा, अपना नाम और UPI ID सेट कर सकती हैं। अगर अक्षर छोटे लगें तो A+ दबाकर बड़ा कर लें, और अभ्यास के लिए डेमो बटन भी यहीं है।",
+          "सबसे ऊपर की पट्टी से आप कभी भी अपनी भाषा, अपना नाम और UPI ID सेट कर सकती हैं। अगर अक्षर छोटे लगें तो A+ दबाकर बड़ा कर लें। डेमो बटन सिर्फ इस प्रोटोटाइप और इसकी सुविधाओं को जाँचने के लिए है।",
         spokenMale:
-          "सबसे ऊपर की पट्टी से आप कभी भी अपनी भाषा, अपना नाम और UPI ID सेट कर सकते हैं। अगर अक्षर छोटे लगें तो A+ दबाकर बड़ा कर लें, और अभ्यास के लिए डेमो बटन भी यहीं है।",
+          "सबसे ऊपर की पट्टी से आप कभी भी अपनी भाषा, अपना नाम और UPI ID सेट कर सकते हैं। अगर अक्षर छोटे लगें तो A+ दबाकर बड़ा कर लें। डेमो बटन सिर्फ इस प्रोटोटाइप और इसकी सुविधाओं को जाँचने के लिए है।",
         targetTour: "topbar",
         tab: "log",
       },
@@ -200,13 +200,13 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
         title: "ऊपरी पट्टी: भाषा, प्रोफ़ाइल और बड़े अक्षर",
         bullets: [
           "यहाँ से अपनी भाषा, नाम, व्यवसाय और UPI ID कभी भी बदलें।",
-          "A+ से अक्षर बड़े करें, और 'डेमो' से अभ्यास करें।",
+          "A+ से अक्षर बड़े करें। डेमो केवल इस प्रोटोटाइप और इसकी सुविधाओं को जाँचने के लिए है।",
           "ऊपर ऑनलाइन या ऑफलाइन स्थिति साफ दिखाई देती है।",
         ],
         spokenFemale:
-          "ऊपरी पट्टी से आप कभी भी भाषा, नाम और UPI ID बदल सकती हैं। अक्षर बड़े करने के लिए A+ बटन और अभ्यास के लिए डेमो बटन यहीं उपलब्ध है।",
+          "ऊपरी पट्टी से आप कभी भी भाषा, नाम और UPI ID बदल सकती हैं। अक्षर बड़े करने के लिए A+ बटन यहीं उपलब्ध है। डेमो बटन सिर्फ इस प्रोटोटाइप और इसकी सुविधाओं को जाँचने के लिए है।",
         spokenMale:
-          "ऊपरी पट्टी से आप कभी भी भाषा, नाम और UPI ID बदल सकते हैं। अक्षर बड़े करने के लिए A+ बटन और अभ्यास के लिए डेमो बटन यहीं उपलब्ध है।",
+          "ऊपरी पट्टी से आप कभी भी भाषा, नाम और UPI ID बदल सकते हैं। अक्षर बड़े करने के लिए A+ बटन यहीं उपलब्ध है। डेमो बटन सिर्फ इस प्रोटोटाइप और इसकी सुविधाओं को जाँचने के लिए है।",
         targetTour: "topbar",
         tab: "log",
       },
@@ -334,12 +334,12 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
         title: "Top Bar: Language, Profile & Large Text",
         bullets: [
           "Switch languages, set your worker profile & UPI ID anytime.",
-          "Tap A+ for larger text, check Offline status, or open Demo scenarios.",
+          "Tap A+ for larger text or check Offline status. Demo scenarios are only for testing this prototype and its features.",
         ],
         spokenFemale:
-          "At the top bar, you can switch between 10 Indian languages, update your worker profile and UPI ID, toggle larger A-plus text, or open the Demo drawer anytime.",
+          "At the top bar, you can switch between 10 Indian languages, update your worker profile and UPI ID, and toggle larger A-plus text. Demo scenarios are only for testing this prototype and its features.",
         spokenMale:
-          "At the top bar, you can switch between 10 Indian languages, update your worker profile and UPI ID, toggle larger A-plus text, or open the Demo drawer anytime.",
+          "At the top bar, you can switch between 10 Indian languages, update your worker profile and UPI ID, and toggle larger A-plus text. Demo scenarios are only for testing this prototype and its features.",
         targetTour: "topbar",
         tab: "log",
       },
@@ -731,12 +731,12 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
         title: "वरची पट्टी: भाषा, प्रोफाइल आणि मोठे अक्षर",
         bullets: [
           "भाषा, नाव आणि UPI ID कधीही बदला.",
-          "A+ ने अक्षरे मोठी करा आणि 'डेमो' मधून सराव करा.",
+          "A+ ने अक्षरे मोठी करा. डेमो फक्त या प्रोटोटाइपची आणि त्यातील सुविधांची चाचणी घेण्यासाठी आहे.",
         ],
         spokenFemale:
-          "वरच्या पट्टीवरून तुम्ही भाषा, नाव आणि UPI ID बदलू शकता. मोठ्या अक्षरांसाठी A+ आणि सरावासाठी डेमो बटण येथे आहे.",
+          "वरच्या पट्टीवरून तुम्ही भाषा, नाव आणि UPI ID बदलू शकता. मोठ्या अक्षरांसाठी A+ बटण येथे आहे. डेमो फक्त या प्रोटोटाइपची आणि त्यातील सुविधांची चाचणी घेण्यासाठी आहे.",
         spokenMale:
-          "वरच्या पट्टीवरून तुम्ही भाषा, नाव आणि UPI ID बदलू शकता. मोठ्या अक्षरांसाठी A+ आणि सरावासाठी डेमो बटण येथे आहे.",
+          "वरच्या पट्टीवरून तुम्ही भाषा, नाव आणि UPI ID बदलू शकता. मोठ्या अक्षरांसाठी A+ बटण येथे आहे. डेमो फक्त या प्रोटोटाइपची आणि त्यातील सुविधांची चाचणी घेण्यासाठी आहे.",
         targetTour: "topbar",
         tab: "log",
       },
