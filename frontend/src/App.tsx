@@ -421,8 +421,34 @@ export default function App() {
     async (items: LedgerItemDraft[], workCard?: WorkCardCreate | null) => {
       try {
         const res = await api.confirmLedger({ items, work_card: workCard || null });
+        if (res.work_card) {
+          setWorkCards((current) => [
+            res.work_card!,
+            ...current.filter((card) => card.id !== res.work_card!.id),
+          ]);
+        }
         setPendingParse(null);
         await refreshData();
+        // Use the create response as the source of truth in case a serverless
+        // refresh lands on a different ephemeral SQLite instance.
+        if (res.work_card) {
+          const createdCard = res.work_card;
+          setWorkCards((current) => [
+            createdCard,
+            ...current.filter((card) => card.id !== createdCard.id),
+          ]);
+          const cached = readOfflineDataCache();
+          const cachedCards = cached?.workCards || [];
+          safeLocalSet(
+            LS_DATA_CACHE_KEY,
+            JSON.stringify({
+              workCards: [createdCard, ...cachedCards.filter((card) => card.id !== createdCard.id)],
+              ledgerEntries: cached?.ledgerEntries || [],
+              dues: cached?.dues || null,
+              bankAlerts: cached?.bankAlerts || [],
+            })
+          );
+        }
         playSuccess(audioMuted);
         triggerSnapshotHighlight();
         const entryIds = res.entries.map((e) => e.id);

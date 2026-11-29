@@ -1225,7 +1225,7 @@ export const LogTab: React.FC<LogTabProps> = ({
       )}
 
       {/* VIEW 2: WORK & LOG VIEW (Work Cards + Unified Ledger Sheet) */}
-      {micState === "idle" &&
+      {(micState === "idle" || micState === "speaking") &&
         !isProcessing &&
         !showConfirmationGate &&
         !isDisambiguating &&
