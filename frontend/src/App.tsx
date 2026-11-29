@@ -243,7 +243,9 @@ export default function App() {
   });
 
   const [activeTab, setActiveTab] = useState<TabId>("log");
-  const [isOffline, setIsOffline] = useState(false);
+  const [isOffline, setIsOffline] = useState(
+    () => typeof navigator !== "undefined" && !navigator.onLine
+  );
   const [snapshotHighlight, setSnapshotHighlight] = useState(false);
   const [openTypeBarSignal, setOpenTypeBarSignal] = useState(0);
 
@@ -708,15 +710,22 @@ export default function App() {
     }
   }, [activeGender, offlineQueue, showToast, speakWithGender]);
 
-  const handleToggleOffline = () => {
-    const nextOffline = !isOffline;
-    setIsOffline(nextOffline);
-    if (!nextOffline && offlineQueue.length > 0) {
-      window.setTimeout(() => {
-        flushOfflineQueue();
-      }, 250);
-    }
-  };
+  useEffect(() => {
+    const handleOffline = () => setIsOffline(true);
+    const handleOnline = () => {
+      setIsOffline(false);
+      if (offlineQueue.length > 0) {
+        window.setTimeout(() => flushOfflineQueue(), 250);
+      }
+    };
+
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [flushOfflineQueue, offlineQueue.length]);
 
   const handleWelcomeGetStarted = (skipTour = false) => {
     unlockAudio();
@@ -1323,7 +1332,6 @@ export default function App() {
                 setProfileModalOpen(true);
               }}
               onOpenLanguagePicker={() => setShowLanguageScreen(true)}
-              onToggleOffline={handleToggleOffline}
               onToggleLargeText={handleToggleLargeText}
               onOpenDemo={() => setDemoOpen(true)}
               onOpenTutorial={handleOpenTutorial}

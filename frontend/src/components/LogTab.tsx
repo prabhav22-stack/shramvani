@@ -1249,7 +1249,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                 )}
               </div>
 
-              <div className="max-h-[260px] overflow-y-auto overscroll-contain space-y-2 pr-1 pb-1">
+              <div className="space-y-2 pb-1">
                 {workCards.map((card) => {
                   const active = selectedFilterCardId === card.id;
                   const tradeMeta = getTradeMeta(card.trade, language);

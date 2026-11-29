@@ -13,7 +13,6 @@ interface TopBarProps {
   largeText: boolean;
   onOpenProfileModal: () => void;
   onOpenLanguagePicker: () => void;
-  onToggleOffline: () => void;
   onToggleLargeText: () => void;
   onOpenDemo: () => void;
   onOpenTutorial: () => void;
@@ -27,7 +26,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   largeText,
   onOpenProfileModal,
   onOpenLanguagePicker,
-  onToggleOffline,
   onToggleLargeText,
   onOpenDemo,
   onOpenTutorial,
@@ -58,14 +56,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </button>
 
-        <button
-          type="button"
-          onClick={onToggleOffline}
-          title={`${t.onlineLabel} / ${t.offlineLabel}`}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold shrink-0 transition-colors ${
+        <div
+          role="status"
+          aria-live="polite"
+          title={isOffline ? t.offlineLabel : t.onlineLabel}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold shrink-0 ${
             isOffline
               ? "bg-[#FFFBEB] border-[#FDE68A] text-[#D97706]"
-              : "bg-white border-[#E2E8F0] text-[#0F172A] hover:border-[#16A34A]/60"
+              : "bg-white border-[#E2E8F0] text-[#0F172A]"
           }`}
         >
           <span
@@ -79,7 +77,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               {offlineCount}
             </span>
           )}
-        </button>
+        </div>
       </div>
 
       {/* Row 2: Calm Utility Row (Language Dropdown Pill, A+ Large Text, Demo) */}
