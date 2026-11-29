@@ -1385,7 +1385,7 @@ export default function App() {
               </div>
             )}
 
-            <main className="flex-1 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-4 space-y-4 relative z-10">
+            <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-4 space-y-4 relative z-10">
               {activeTab === "log" && (
                 <LogTab
                   language={activeLanguage}
