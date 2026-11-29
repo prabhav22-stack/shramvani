@@ -133,6 +133,7 @@ export const LogTab: React.FC<LogTabProps> = ({
   onNavigateTab,
 }) => {
   const t = TRANSLATIONS[language];
+  const [activeLogSection, setActiveLogSection] = useState<"workCards" | "dailyLogs">("workCards");
   const [showQuickPromptSuggestions, setShowQuickPromptSuggestions] = useState(false);
   const [selectedFilterCardId, setSelectedFilterCardId] = useState<number | null>(null);
   const [selectedLedgerEntry, setSelectedLedgerEntry] = useState<LedgerEntry | null>(null);
@@ -1231,12 +1232,30 @@ export const LogTab: React.FC<LogTabProps> = ({
         !isDisambiguating &&
         (
           <div data-tour="log-work" className="space-y-3.5 animate-slideUp">
+            <div role="tablist" aria-label={language === "hi" ? "काम और खाते के अनुभाग" : "Work and account sections"} className="grid grid-cols-2 gap-1 rounded-[14px] bg-[#F1F5F9] p-1">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeLogSection === "workCards"}
+                onClick={() => setActiveLogSection("workCards")}
+                className={`min-h-10 rounded-[11px] px-2 text-[11px] font-bold transition-colors ${activeLogSection === "workCards" ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B]"}`}
+              >
+                {t.workCardsHeading}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeLogSection === "dailyLogs"}
+                onClick={() => setActiveLogSection("dailyLogs")}
+                className={`min-h-10 rounded-[11px] px-2 text-[11px] font-bold transition-colors ${activeLogSection === "dailyLogs" ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B]"}`}
+              >
+                {t.recentLogsHeading}
+              </button>
+            </div>
+
+            {activeLogSection === "workCards" && (
             <section>
-              <div className="flex items-center justify-between mb-2">
-                <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] flex items-center gap-1.5">
-                  <Briefcase className="w-3.5 h-3.5 text-[#1D4ED8]" />
-                  <span>{t.workCardsHeading}</span>
-                </h2>
+              <div className="flex items-center justify-end mb-2">
                 {selectedFilterCardId !== null && (
                   <button
                     type="button"
@@ -1351,12 +1370,10 @@ export const LogTab: React.FC<LogTabProps> = ({
                 })}
               </div>
             </section>
+            )}
 
+            {activeLogSection === "dailyLogs" && (
             <section>
-              <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] mb-1.5">
-                {t.recentLogsHeading}
-              </h2>
-
               <div className="space-y-3">
                 {groupedEntries.map((group) => (
                   <div key={group.dateGroup} className="space-y-1">
@@ -1503,6 +1520,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                 )}
               </div>
             </section>
+            )}
           </div>
         )}
 
