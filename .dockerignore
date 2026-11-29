@@ -1,0 +1,17 @@
+# Git & local caches
+.git/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+
+# Local SQLite database (container initializes fresh seeded DB on boot)
+backend/shramvani.db
+*.db
+
+# Frontend build artifacts & local dependencies (Stage 1 builds inside container)
+frontend/node_modules/
+frontend/dist/
+
+# Environment files
+.env
+.env.*
