@@ -1,0 +1,13 @@
+# Vercel installs Python function dependencies from the repository-root file.
+# Keep this runtime list in sync with backend/requirements.txt; Vercel's
+# requirements parser does not support pip's nested -r include directive.
+fastapi>=0.115.0
+pydantic>=2.7.0
+python-multipart>=0.0.9
+edge-tts>=7.0.2
+indic-transliteration>=2.3.59
+rapidfuzz>=3.9.0
+dateparser>=1.2.0
+num2words>=0.5.13
+phonenumbers>=8.13.0
+httpx>=0.27.0

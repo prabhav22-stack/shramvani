@@ -1,0 +1,107 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer utilities {
+  .tabular-nums {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    scrollbar-width: none;
+  }
+
+  *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  html,
+  body {
+    font-family: "Plus Jakarta Sans", "Inter", "Noto Sans Devanagari", "Noto Sans Tamil",
+      "Noto Sans Telugu", system-ui, -apple-system, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Completely hide ugly native Windows/desktop scrollbars inside all containers */
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  *::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+  .paper-grain {
+    background-image: radial-gradient(#1c1917 0.75px, transparent 0.75px);
+    background-size: 14px 14px;
+  }
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  body {
+    background: #ffffff !important;
+    color: #1c1917 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only-sheet {
+    display: block !important;
+  }
+  .print-reset-frame {
+    max-width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+}
+ .hide-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
+ .hide-scrollbar::-webkit-scrollbar { display: none; }
+
+@keyframes demo-confirm-button-tap {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0); transform: scale(1); }
+  40% { box-shadow: 0 0 0 6px rgba(22, 163, 74, 0.2); transform: scale(1.025); }
+  62% { transform: scale(0.985); }
+}
+
+@keyframes demo-confirm-pointer-tap {
+  0% { opacity: 0; transform: translate(12px, -12px) scale(0.8); }
+  28% { opacity: 1; transform: translate(0, 0) scale(1); }
+  48% { opacity: 1; transform: translate(0, 3px) scale(0.82); }
+  70%, 100% { opacity: 0; transform: translate(0, 0) scale(1); }
+}
+
+.demo-confirm-button {
+  animation: demo-confirm-button-tap 1.05s ease-in-out both;
+}
+
+.demo-confirm-pointer {
+  animation: demo-confirm-pointer-tap 1.05s ease-in-out both;
+}
