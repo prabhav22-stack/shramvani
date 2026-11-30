@@ -565,7 +565,7 @@ export default function App() {
   );
 
   const speakTutorial = useCallback(
-    (text: string) => speakWithGender(text, activeLanguage, { preferBrowser: true }),
+    (text: string) => speakWithGender(text, activeLanguage),
     [activeLanguage, speakWithGender]
   );
 
