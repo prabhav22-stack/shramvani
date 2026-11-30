@@ -1357,7 +1357,11 @@ export const LogTab: React.FC<LogTabProps> = ({
                               e.stopPropagation();
                               if (!attendanceDone) onQuickLogDay(card);
                             }}
-                            className="px-2 py-0.5 rounded-full bg-[#F0FDF4] border border-[#BBF7D0] text-[#15803D] text-[10px] font-bold whitespace-nowrap disabled:opacity-70"
+                            className={`px-2 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap disabled:opacity-70 ${
+                              attendanceDone
+                                ? "bg-[#1D4ED8] border-[#1D4ED8] text-white"
+                                : "bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]"
+                            }`}
                           >
                             {attendanceDone ? t.quickDayDoneBtn : t.quickDayBtn}
                           </button>
