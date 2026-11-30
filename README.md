@@ -4,7 +4,7 @@
 
 Created by **Prabhav Shankar** for **India Runs on Voice**, the **Scaler × Wispr Flow** hackathon.
 
-It boots and runs **100% locally with zero API keys required** (`docker compose up --build`), powered by a deterministic pan-Indian voice parser and SQLite.
+It runs locally with **no AI API key required** (`docker compose up --build`), powered by a deterministic pan-Indian voice parser and SQLite. Neural speech synthesis uses `edge-tts` when internet is available and falls back to the device's browser voice when needed.
 
 ---
 
@@ -22,7 +22,7 @@ Then open **http://localhost:8000** in your browser (best viewed in mobile width
 
 ## Key Features & Walkthrough
 
-1. **First-Screen Pan-Indian Language Picker (`LanguageScreen.tsx`)**
+1. **Pan-Indian Language Picker (`LanguageScreen.tsx`)**
    - Supports **10 languages**: Hinglish, हिन्दी (Hindi), தமிழ் (Tamil), తెలుగు (Telugu), मराठी (Marathi), ಕನ್ನಡ (Kannada), বাংলা (Bengali), ગુજરાતી (Gujarati), മലയാളം (Malayalam), and Indian English.
    - Supports hands-free **"Speak your language"** voice selection and immediate spoken welcome greeting via Web Speech API.
 
@@ -33,7 +33,7 @@ Then open **http://localhost:8000** in your browser (best viewed in mobile width
    - **Multi-Intent Splitting:** Splits one utterance into Earnings (`+₹`), Advances (`-₹`), and Out-of-Pocket Parts (`+₹`).
    - **Duplicate Client Disambiguation:** `"Sharma ji"` surfaces `Sharma Electronics` vs `Sharma ji (Flat 302)` for 1-tap resolution.
    - **Mandatory Confirmation Gate & Single-Slot Repair:** Never auto-saves; highlights any ambiguous amount/client in amber for 1-tap editing.
-   - **Offline-First PWA & Voice Queue (`vite-plugin-pwa`):** Installable PWA that caches app assets and last-loaded ledger/dues for offline viewing, queues spoken commands in `localStorage`, and auto-syncs when back Online.
+   - **Offline-First PWA & Voice Queue (`vite-plugin-pwa`):** Installable PWA that caches app assets and last-loaded ledger/dues for offline viewing and queues spoken commands in `localStorage`. When connectivity returns, queued commands are reprocessed for review and confirmation before they are saved.
 
 3. **Dues, WhatsApp UPI Bill & Real 1-Page PDF Passbook (`DuesTab.tsx` + `passbookPdf.ts` via `jsPDF` + `qrcode`)**
    - Itemized client settlement modal with spoken math readback and **edge-tts** neural Hindi/regional voice (`hi-IN-SwaraNeural` / `hi-IN-MadhurNeural` etc.).
@@ -67,7 +67,7 @@ Then open **http://localhost:8000** in your browser (best viewed in mobile width
      18. Open the monthly income passbook and PDF download.
      19. Queue a voice entry while offline.
      20. Open the bank screenshot checker for an uploaded image.
-   - Demo data can be toggled on or off, and reset independently with `POST /api/demo/reset`.
+   - Demo data is opt-in. `POST /api/demo/seed` loads the six work cards and 23 ledger entries; `POST /api/demo/clear` clears work cards, ledger entries, and bank alerts; `POST /api/demo/reset` resets the database to the seeded demo dataset.
 
 ---
 
@@ -98,8 +98,8 @@ Once `frontend/dist` is built, FastAPI serves the entire SPA directly on `http:/
 
 1. Start ShramVani with Docker using the command above, or run the backend and frontend using the local development instructions.
 2. Open **http://localhost:8000**. On first use, choose one of the 10 supported languages. You can select it by tapping a language or using **Speak your language**.
-3. Press **Get Started**. When the app offers the guided tour, choose to start it or skip it. The tour can be replayed later from **Guide** in the top bar or from the Demo drawer.
-4. In the tour's final step, choose **Start with Demo Data** to test the prototype with the same six work cards and 23 ledger entries used by the Demo panel, or **Start with an Empty Account**.
+3. Press **Get Started**. When asked, choose **App Tour** to see the guide or **Skip** to start with an empty account. Skipping clears cards, ledger totals, bank alerts, queued entries, and today's attendance state. The choice is remembered, so choosing Skip on a later visit does not erase work you have since recorded. The tour can be replayed from **Tour** in the top bar.
+4. Load sample records only when you choose **Start with Demo Data** in the tour or turn demo data on from the Demo panel. This loads the same six work cards and 23 ledger entries used by the demo scenarios. Choose **Start with an Empty Account** to clear the demo and begin with zero records.
 5. Open the profile from the name/edit control in the top bar to set the worker's name, trade, UPI address, and preferred ShramVani voice. The app can run without API keys; an unset optional AI key keeps it in local mode.
 
 ### 2. Create a client or work card
@@ -114,7 +114,7 @@ Once `frontend/dist` is built, FastAPI serves the entire SPA directly on `http:/
 1. On **Log**, tap the microphone and describe the work and any money received or spent. For example: “Aaj Ramesh ji ke yahan dedh din kaam, 500 nahi 600 kharchi liya, aur 280 ka brush kharida.”
 2. Review the parsed entries. Tap a draft's category badge to change its type, or edit a highlighted field if the amount or client needs correction.
 3. Confirm to save the entries. Use **Undo** if you need to reverse a recent saved entry.
-4. To mark attendance, tap **Today's Attendance** on the client's active work card. It records one full workday for today immediately and shows a confirmation with an **Undo** option. You can also ask by voice to mark a client's full or half day, review the parsed entry, and confirm it.
+4. To mark attendance, tap **Today's Attendance** on the client's active work card. It records one full workday for today, updates earnings and pending dues immediately, and changes the button to **Attendance marked today** (blue) for that client. Undo reverses the entry. You can also ask by voice to mark a client's full or half day, review the parsed entry, and confirm it.
 5. To record a payment from a client, say who paid and how much, or try the **Record a UPI payment** judge demo.
 
 ### 4. Review dues and send a bill
@@ -134,9 +134,13 @@ Once `frontend/dist` is built, FastAPI serves the entire SPA directly on `http:/
 
 1. Tap **Demo** in the top bar to open the judge scenario drawer.
 2. The drawer contains **20 one-tap scenarios** covering client setup, work and expenses, corrections, disambiguation, attendance, settlements, passbook, offline queue, bank screenshot reading, and five scam/charge examples. Each row shows what it will demonstrate and the sample worker utterance or message.
-3. Use **Demo data ON/OFF** to load the six sample work cards and 23 ledger entries or clear demo data and return to an empty ledger. Choose **Reset Demo Data** when you want to clear the demo run, then load demo data again if a scenario needs sample clients.
+3. Use **Demo data ON/OFF** to load the six sample work cards and 23 ledger entries or clear demo data and return to an empty ledger. Choose **Reset Demo Data** to clear the current demo run; load demo data again if a scenario needs sample clients.
 4. Select a scenario to watch the live app switch to the relevant screen, process the sample through the app, and show its result. If the app asks for confirmation, follow the highlighted confirmation action displayed in the flow.
 
 ### 7. Use voice when offline
 
 If the app loses its connection, you can continue viewing already loaded ledger and dues data. Voice entries can be queued for synchronization. When online again, use **Sync now** on the queue banner; switching the app's online/offline control back to online also starts syncing queued entries. Review the entries in the app after syncing.
+
+## Deployment and Data Persistence
+
+The Docker deployment keeps SQLite inside the container at `/app/backend/shramvani.db`; the supplied Compose file does not configure a persistent volume, so removing/recreating the container removes its database. The Vercel serverless deployment currently uses SQLite under `/tmp`, which is temporary storage and is not shared across function instances. Treat the Vercel version as a prototype: records may not persist reliably across deployments, cold starts, or devices. A production multi-device release needs a shared persistent database. Empty-account and demo display choices are cached per browser; they do not provide cross-device account synchronization.
