@@ -38,6 +38,7 @@ class LedgerItemDraft(BaseModel):
 class LedgerConfirmRequest(BaseModel):
     items: List[LedgerItemDraft] = Field(default_factory=list)
     work_card: Optional[WorkCardCreate] = None
+    recover_missing_card: Optional[WorkCardCreate] = None
 
 
 class LedgerEntryOut(BaseModel):

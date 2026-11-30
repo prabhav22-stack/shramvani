@@ -207,7 +207,17 @@ def confirm_ledger(payload: LedgerConfirmRequest) -> Dict[str, object]:
             }
             missing_ids = supplied_card_ids - found_ids
             if missing_ids:
-                raise HTTPException(status_code=404, detail="One or more work cards were not found")
+                if payload.recover_missing_card is None or len(missing_ids) != 1:
+                    raise HTTPException(status_code=404, detail="One or more work cards were not found")
+                # Vercel's temporary SQLite storage can lose a card between
+                # page load and mutation. Recreate the one card from the
+                # client's cached details in the same transaction as attendance.
+                payload.work_card = payload.recover_missing_card
+                created_for_missing_id = next(iter(missing_ids))
+            else:
+                created_for_missing_id = None
+        else:
+            created_for_missing_id = None
 
         if payload.work_card is not None:
             cur = conn.execute(
@@ -228,7 +238,11 @@ def confirm_ledger(payload: LedgerConfirmRequest) -> Dict[str, object]:
             created_card = WorkCardOut(**dict(row))
 
         for item in payload.items:
-            target_card_id = item.card_id or (created_card.id if created_card else None)
+            target_card_id = (
+                created_card.id
+                if created_card and item.card_id == created_for_missing_id
+                else item.card_id or (created_card.id if created_card else None)
+            )
             if target_card_id is None:
                 raise HTTPException(status_code=400, detail="Missing card_id for ledger item")
 
@@ -611,7 +625,16 @@ def demo_reset() -> Dict[str, object]:
 @app.post("/api/demo/seed")
 def demo_seed() -> Dict[str, object]:
     reset_db()
-    return {"ok": True, "message": "Sample demo data loaded cleanly"}
+    # Return the seeded snapshot so browser clients can display demo mode even
+    # when later requests are routed to a different serverless instance.
+    return {
+        "ok": True,
+        "message": "Sample demo data loaded cleanly",
+        "work_cards": [card.dict() for card in _fetch_work_cards()],
+        "ledger_entries": [entry.dict() for entry in _fetch_ledger_entries()],
+        "dues": _compute_dues().dict(),
+        "bank_alerts": [],
+    }
 
 
 @app.post("/api/demo/clear")

@@ -38,7 +38,6 @@ const LS_LANGUAGE_KEY = "shramvani_language";
 const LS_OFFLINE_QUEUE_KEY = "shramvani_offline_queue";
 const LS_PROFILE_KEY = "shramvani_worker_profile";
 const LS_MUTED_KEY = "shramvani_audio_muted";
-const LS_LARGE_TEXT_KEY = "shramvani_large_text";
 const LS_DATA_CACHE_KEY = "shramvani_offline_data_cache";
 const SS_WELCOMED_KEY = "shramvani_session_welcomed";
 const LS_TUTORIAL_DONE_KEY = "shramvani_tutorial_done";
@@ -238,10 +237,6 @@ export default function App() {
   const [audioMuted, setAudioMuted] = useState<boolean>(() => {
     return safeLocalGet(LS_MUTED_KEY) === "true";
   });
-  const [largeText, setLargeText] = useState<boolean>(() => {
-    return safeLocalGet(LS_LARGE_TEXT_KEY) === "true";
-  });
-
   const [activeTab, setActiveTab] = useState<TabId>("log");
   const [isOffline, setIsOffline] = useState(
     () => typeof navigator !== "undefined" && !navigator.onLine
@@ -331,17 +326,38 @@ export default function App() {
       // Vercel's temporary SQLite database can return an empty card list from
       // a different serverless instance. Keep the browser's known cards in
       // that case; explicit reset/undo flows update the cache before refresh.
-      const cachedCards = readOfflineDataCache()?.workCards || [];
-      const visibleWorkCards = wc.length === 0 && cachedCards.length > 0 ? cachedCards : wc;
+      const cached = readOfflineDataCache();
+      const keepDemoSnapshot = safeLocalGet("shramvani_demo_data_mode") !== "false";
+      const cachedWorkCards = cached?.workCards || [];
+      const cachedLedgerEntries = cached?.ledgerEntries || [];
+      const cachedDues = cached?.dues || null;
+      const cachedBankAlerts = cached?.bankAlerts || [];
+      const visibleWorkCards = wc.length < cachedWorkCards.length && keepDemoSnapshot
+        ? cachedWorkCards
+        : wc;
+      const visibleLedgerEntries = le.length < cachedLedgerEntries.length && keepDemoSnapshot
+        ? cachedLedgerEntries
+        : le;
+      const visibleDues = d.clients.length < (cachedDues?.clients.length || 0) && keepDemoSnapshot
+        ? cachedDues
+        : d;
+      const visibleBankAlerts = ba.length < cachedBankAlerts.length && keepDemoSnapshot
+        ? cachedBankAlerts
+        : ba;
       setHealth(h);
       setWorkCards(visibleWorkCards);
-      setLedgerEntries(le);
-      setDues(d);
-      setBankAlerts(ba);
+      setLedgerEntries(visibleLedgerEntries);
+      setDues(visibleDues);
+      setBankAlerts(visibleBankAlerts);
       try {
         safeLocalSet(
           LS_DATA_CACHE_KEY,
-          JSON.stringify({ workCards: visibleWorkCards, ledgerEntries: le, dues: d, bankAlerts: ba })
+          JSON.stringify({
+            workCards: visibleWorkCards,
+            ledgerEntries: visibleLedgerEntries,
+            dues: visibleDues,
+            bankAlerts: visibleBankAlerts,
+          })
         );
       } catch {
         // ignore quota errors
@@ -561,14 +577,6 @@ export default function App() {
       return next;
     });
   }, [stopSpeaking]);
-
-  const handleToggleLargeText = useCallback(() => {
-    setLargeText((prev) => {
-      const next = !prev;
-      safeLocalSet(LS_LARGE_TEXT_KEY, String(next));
-      return next;
-    });
-  }, []);
 
   const processTranscript = useCallback(
     async (
@@ -896,8 +904,35 @@ export default function App() {
           note: "Attendance marked · full day",
           status: "confirmed",
         }],
+        recover_missing_card: {
+          client_name: card.client_name,
+          trade: card.trade,
+          daily_rate: card.daily_rate,
+          leave_rule: card.leave_rule,
+          payout_cycle: card.payout_cycle,
+          phone: card.phone,
+        },
       });
       await refreshData();
+      if (result.work_card) {
+        setWorkCards((current) => [
+          result.work_card!,
+          ...current.filter((item) => item.id !== card.id && item.id !== result.work_card!.id),
+        ]);
+        const cached = readOfflineDataCache();
+        safeLocalSet(
+          LS_DATA_CACHE_KEY,
+          JSON.stringify({
+            workCards: [
+              result.work_card,
+              ...(cached?.workCards || []).filter((item) => item.id !== card.id && item.id !== result.work_card!.id),
+            ],
+            ledgerEntries: cached?.ledgerEntries || [],
+            dues: cached?.dues || null,
+            bankAlerts: cached?.bankAlerts || [],
+          })
+        );
+      }
       playSuccess(audioMuted);
       triggerSnapshotHighlight();
       const message = activeLanguage === "en"
@@ -1169,9 +1204,21 @@ export default function App() {
     const nextMode = !demoDataMode;
     setResetting(true);
     try {
-      if (nextMode) await api.seedDemo();
-      else await api.clearDemo();
       clearLocalDemoState();
+      if (nextMode) {
+        const seeded = await api.seedDemo();
+        safeLocalSet(
+          LS_DATA_CACHE_KEY,
+          JSON.stringify({
+            workCards: seeded.work_cards,
+            ledgerEntries: seeded.ledger_entries,
+            dues: seeded.dues,
+            bankAlerts: seeded.bank_alerts,
+          })
+        );
+      } else {
+        await api.clearDemo();
+      }
       await resetWorkerNameForDemo();
       setDemoDataMode(nextMode);
       safeLocalSet("shramvani_demo_data_mode", String(nextMode));
@@ -1297,9 +1344,7 @@ export default function App() {
     <div className="min-h-dvh w-full bg-[#E2E8F0] flex justify-center md:items-center md:py-4">
       <div
         ref={frameRef}
-        className={`w-full max-w-[408px] h-dvh md:h-[780px] md:max-h-[calc(100dvh-32px)] md:rounded-[36px] bg-[#F8FAFC] md:border-[6px] md:border-[#0F172A] relative flex flex-col overflow-hidden print-reset-frame ${
-          largeText ? "text-[112%]" : ""
-        }`}
+        className="w-full max-w-[408px] h-dvh md:h-[780px] md:max-h-[calc(100dvh-32px)] md:rounded-[36px] bg-[#F8FAFC] md:border-[6px] md:border-[#0F172A] relative flex flex-col overflow-hidden print-reset-frame"
       >
         {showWelcomeScreen ? (
           <WelcomeScreen
@@ -1326,13 +1371,11 @@ export default function App() {
               workerName={workerProfile.name}
               isOffline={isOffline}
               offlineCount={offlineQueue.length}
-              largeText={largeText}
               onOpenProfileModal={() => {
                 setProfileDraft(workerProfile);
                 setProfileModalOpen(true);
               }}
               onOpenLanguagePicker={() => setShowLanguageScreen(true)}
-              onToggleLargeText={handleToggleLargeText}
               onOpenDemo={() => setDemoOpen(true)}
               onOpenTutorial={handleOpenTutorial}
             />

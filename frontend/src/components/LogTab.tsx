@@ -1346,12 +1346,13 @@ export const LogTab: React.FC<LogTabProps> = ({
                           <button
                             type="button"
                             disabled={isProcessing}
-                            title={language === "en" ? "Mark one full day of attendance" : "आज की पूरी हाज़िरी दर्ज करें"}
+                            title={t.quickDayBtn}
+                            aria-label={t.quickDayBtn}
                             onClick={(e) => {
                               e.stopPropagation();
                               onQuickLogDay(card);
                             }}
-                            className="px-2 py-0.5 rounded-full bg-[#F0FDF4] border border-[#BBF7D0] text-[#16A34A] text-[10px] font-bold disabled:opacity-50"
+                            className="px-2 py-0.5 rounded-full bg-[#F0FDF4] border border-[#BBF7D0] text-[#16A34A] text-[10px] font-bold whitespace-nowrap disabled:opacity-50"
                           >
                             {t.quickDayBtn}
                           </button>

@@ -10,10 +10,8 @@ interface TopBarProps {
   workerName?: string;
   isOffline: boolean;
   offlineCount: number;
-  largeText: boolean;
   onOpenProfileModal: () => void;
   onOpenLanguagePicker: () => void;
-  onToggleLargeText: () => void;
   onOpenDemo: () => void;
   onOpenTutorial: () => void;
 }
@@ -23,10 +21,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   workerName,
   isOffline,
   offlineCount,
-  largeText,
   onOpenProfileModal,
   onOpenLanguagePicker,
-  onToggleLargeText,
   onOpenDemo,
   onOpenTutorial,
 }) => {
@@ -80,7 +76,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* Row 2: Calm Utility Row (Language Dropdown Pill, A+ Large Text, Demo) */}
+      {/* Row 2: Language, tutorial, and demo controls */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <button
@@ -94,19 +90,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             <ChevronDown className="w-3 h-3 text-[#94A3B8] shrink-0" />
           </button>
 
-          <button
-            type="button"
-            onClick={onToggleLargeText}
-            aria-label="Toggle Large Text"
-            title="A+ Large Text"
-            className={`h-7 px-2.5 rounded-full text-[11px] font-extrabold border transition-colors flex items-center justify-center ${
-              largeText
-                ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
-                : "bg-white hover:bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]"
-            }`}
-          >
-            A+
-          </button>
         </div>
 
         <div className="flex items-center gap-1.5">

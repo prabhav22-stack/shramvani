@@ -36,7 +36,11 @@ export const api = {
 
   listLedger: () => request<LedgerEntry[]>("/api/ledger"),
 
-  confirmLedger: (payload: { items: LedgerItemDraft[]; work_card?: WorkCardCreate | null }) =>
+  confirmLedger: (payload: {
+    items: LedgerItemDraft[];
+    work_card?: WorkCardCreate | null;
+    recover_missing_card?: WorkCardCreate | null;
+  }) =>
     request<{ ok: boolean; work_card: WorkCard | null; entries: LedgerEntry[] }>(
       "/api/ledger/confirm",
       {
@@ -106,7 +110,14 @@ export const api = {
     }),
 
   seedDemo: () =>
-    request<{ ok: boolean; message: string }>("/api/demo/seed", {
+    request<{
+      ok: boolean;
+      message: string;
+      work_cards: WorkCard[];
+      ledger_entries: LedgerEntry[];
+      dues: DuesResponse;
+      bank_alerts: BankAlert[];
+    }>("/api/demo/seed", {
       method: "POST",
     }),
 
