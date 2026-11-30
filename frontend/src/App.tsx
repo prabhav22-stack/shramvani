@@ -40,6 +40,7 @@ const LS_PROFILE_KEY = "shramvani_worker_profile";
 const LS_MUTED_KEY = "shramvani_audio_muted";
 const LS_DATA_CACHE_KEY = "shramvani_offline_data_cache";
 const LS_TODAY_ATTENDANCE_KEY = "shramvani_today_attendance";
+const LS_ACCOUNT_INITIALIZED_KEY = "shramvani_account_initialized";
 const SS_WELCOMED_KEY = "shramvani_session_welcomed";
 const LS_TUTORIAL_DONE_KEY = "shramvani_tutorial_done";
 
@@ -325,6 +326,7 @@ export default function App() {
   const [completedScenarioIds, setCompletedScenarioIds] = useState<string[]>([]);
   const frameRef = useRef<HTMLDivElement>(null);
   const attendanceInFlightRef = useRef(new Set<string>());
+  const dataResetGenerationRef = useRef(0);
   const startTutorialAfterLanguageRef = useRef(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [tutorialStep, setTutorialStep] = useState(0);
@@ -350,6 +352,7 @@ export default function App() {
   );
 
   const refreshData = useCallback(async () => {
+    const resetGeneration = dataResetGenerationRef.current;
     try {
       const [h, wc, le, d, ba, prof] = await Promise.all([
         api.health(),
@@ -359,6 +362,7 @@ export default function App() {
         api.listBankAlerts(),
         api.getProfile().catch(() => null),
       ]);
+      if (resetGeneration !== dataResetGenerationRef.current) return;
       // Vercel's temporary SQLite database can return an empty card list from
       // a different serverless instance. Keep the browser's known cards in
       // that case; explicit reset/undo flows update the cache before refresh.
@@ -408,6 +412,7 @@ export default function App() {
         }));
       }
     } catch (err) {
+      if (resetGeneration !== dataResetGenerationRef.current) return;
       const cached = readOfflineDataCache();
       if (cached) {
         setWorkCards(cached.workCards);
@@ -783,9 +788,16 @@ export default function App() {
     };
   }, [flushOfflineQueue, offlineQueue.length]);
 
-  const handleWelcomeGetStarted = (skipTour = false) => {
+  const handleWelcomeGetStarted = async (skipTour = false) => {
     unlockAudio();
     safeSessionSet(SS_WELCOMED_KEY, "1");
+    if (skipTour && safeLocalGet(LS_ACCOUNT_INITIALIZED_KEY) !== "true") {
+      await api.clearDemo();
+      clearLocalDemoState();
+      setDemoDataMode(false);
+      safeLocalSet("shramvani_demo_data_mode", "false");
+      safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
+    }
     if (skipTour) safeLocalSet(LS_TUTORIAL_DONE_KEY, "1");
     setShowWelcomeScreen(false);
     if (!savedLang) {
@@ -818,11 +830,13 @@ export default function App() {
   };
 
   const clearLocalDemoState = () => {
+    dataResetGenerationRef.current += 1;
     setWorkCards([]);
     setLedgerEntries([]);
     setBankAlerts([]);
     setDues(null);
     setOfflineQueue([]);
+    safeLocalSet(LS_OFFLINE_QUEUE_KEY, "[]");
     setPendingParse(null);
     setActiveSettlementCardId(null);
     setCompletedScenarioIds([]);
@@ -896,6 +910,7 @@ export default function App() {
     try {
       clearLocalDemoState();
       const seeded = await api.seedDemo();
+      safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
       safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
         workCards: seeded.work_cards,
         ledgerEntries: seeded.ledger_entries,
@@ -922,6 +937,7 @@ export default function App() {
     try {
       await api.clearDemo();
       clearLocalDemoState();
+      safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
       await resetWorkerNameForDemo();
       setDemoDataMode(false);
       safeLocalSet("shramvani_demo_data_mode", "false");
@@ -1155,6 +1171,7 @@ export default function App() {
     if (scenario.requiresDemoClients && workCards.length === 0 && ledgerEntries.length === 0 && bankAlerts.length === 0) {
       try {
         const seeded = await api.seedDemo();
+        safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
         safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
           workCards: seeded.work_cards,
           ledgerEntries: seeded.ledger_entries,
@@ -1349,6 +1366,7 @@ export default function App() {
       } else {
         await api.clearDemo();
       }
+      safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
       await resetWorkerNameForDemo();
       setDemoDataMode(nextMode);
       safeLocalSet("shramvani_demo_data_mode", String(nextMode));
@@ -1375,6 +1393,7 @@ export default function App() {
     try {
       await api.clearDemo();
       clearLocalDemoState();
+      safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
       await resetWorkerNameForDemo();
       setDemoDataMode(false);
       safeLocalSet("shramvani_demo_data_mode", "false");

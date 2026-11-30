@@ -9,7 +9,7 @@ import { unlockSpeechAudio } from "../utils/speech";
 interface WelcomeScreenProps {
   language: LanguageCode;
   hasSavedLanguage: boolean;
-  onGetStarted: (skipTour?: boolean) => void;
+  onGetStarted: (skipTour?: boolean) => void | Promise<void>;
   onStartTutorial: () => void;
   onChangeLanguage: () => void;
 }
@@ -23,6 +23,21 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 }) => {
   const t = TRANSLATIONS[language];
   const [showTourPrompt, setShowTourPrompt] = React.useState(false);
+  const [skipLoading, setSkipLoading] = React.useState(false);
+  const [skipError, setSkipError] = React.useState("");
+
+  const handleSkipTutorial = async () => {
+    if (skipLoading) return;
+    setSkipLoading(true);
+    setSkipError("");
+    try {
+      await onGetStarted(true);
+    } catch {
+      setSkipError("खाता खाली नहीं हो सका। इंटरनेट जाँचकर फिर कोशिश करें। / Could not start with an empty account. Check your connection and try again.");
+    } finally {
+      setSkipLoading(false);
+    }
+  };
 
   const handleStart = () => {
     unlockAudioContext();
@@ -178,11 +193,13 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onGetStarted(true)}
-                className="w-full h-10 rounded-[14px] border border-[#E2E8F0] bg-white text-[#475569] text-sm font-bold transition-colors hover:bg-[#F8FAFC]"
+                onClick={handleSkipTutorial}
+                disabled={skipLoading}
+                className="w-full h-10 rounded-[14px] border border-[#E2E8F0] bg-white text-[#475569] text-sm font-bold transition-colors hover:bg-[#F8FAFC] disabled:opacity-60"
               >
-                {getTutorialBundle(language).ui.skip} / Skip
+                {skipLoading ? "खाली खाता तैयार हो रहा है… / Starting empty account…" : `${getTutorialBundle(language).ui.skip} / Skip`}
               </button>
+              {skipError && <p role="alert" className="text-center text-xs text-red-600">{skipError}</p>}
             </div>
           </section>
         </div>
