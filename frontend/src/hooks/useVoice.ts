@@ -144,6 +144,7 @@ interface UseVoiceOptions {
   voiceGender?: VoiceGender;
   voiceSpeed?: VoiceSpeed;
   silenceTimeoutMs?: number;
+  sttLocaleOptions?: string[];
   muted?: boolean;
   offline?: boolean;
   onTranscriptFinal: (transcript: string, alternatives?: string[]) => void;
@@ -155,6 +156,7 @@ export function useVoice({
   voiceGender = "female",
   voiceSpeed = "normal",
   silenceTimeoutMs = POST_SPEECH_MS,
+  sttLocaleOptions,
   muted = false,
   offline = false,
   onTranscriptFinal,
@@ -672,7 +674,11 @@ export function useVoice({
   const toggleHearingLocale = useCallback(() => {
     const baseLocale = getLanguageMeta(language).sttLocale;
     const current = sttLocaleOverride || baseLocale;
-    const next = current === "hi-IN" ? "en-IN" : "hi-IN";
+    const availableLocales = sttLocaleOptions?.length
+      ? Array.from(new Set(sttLocaleOptions))
+      : ["hi-IN", "en-IN"];
+    const currentIndex = availableLocales.indexOf(current);
+    const next = availableLocales[(currentIndex + 1) % availableLocales.length];
     setSttLocaleOverride(next);
 
     if (isListening && recognitionRef.current) {
@@ -688,7 +694,7 @@ export function useVoice({
         beginRecognitionInstance(Ctor, undefined, next);
       }, 100);
     }
-  }, [beginRecognitionInstance, isListening, language, sttLocaleOverride]);
+  }, [beginRecognitionInstance, isListening, language, sttLocaleOptions, sttLocaleOverride]);
 
   const stopDemo = useCallback(() => {
     demoRunIdRef.current += 1;

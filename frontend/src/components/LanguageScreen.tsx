@@ -62,6 +62,7 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
   } =
     useVoice({
       language: currentLanguage || "hi",
+      sttLocaleOptions: LANGUAGES.map((language) => language.sttLocale),
       silenceTimeoutMs: 3200,
       offline,
       onTranscriptFinal: (transcript, alternatives = []) => {
@@ -73,11 +74,14 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
         const parsed = candidates
           .map((candidate) => parseOnboardingUtterance(candidate))
           .sort((a, b) =>
-            Number(Boolean(b.name)) + Number(Boolean(b.city)) + Number(Boolean(b.state)) -
-              (Number(Boolean(a.name)) + Number(Boolean(a.city)) + Number(Boolean(a.state))) ||
-            Number(Boolean(b.language)) - Number(Boolean(a.language))
+            Number(b.languageExplicit) - Number(a.languageExplicit) ||
+            Number(Boolean(b.language)) - Number(Boolean(a.language)) ||
+            (Number(Boolean(b.name)) + Number(Boolean(b.city)) + Number(Boolean(b.state))) -
+              (Number(Boolean(a.name)) + Number(Boolean(a.city)) + Number(Boolean(a.state)))
           );
-        const recognized = parsed[0] || { language: matchLanguageOrCity(transcript) };
+        const recognized = parsed.find((candidate) => candidate.language) ||
+          parsed[0] ||
+          { language: matchLanguageOrCity(transcript), languageExplicit: false };
         const details = {
           name: recognized.name || spokenProfile.name,
           city: recognized.city || spokenProfile.city,
@@ -159,16 +163,23 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
   };
 
   const orderedLanguages = useMemo(() => {
-    if (recommendedLangs.length === 0) return LANGUAGES;
+    const english = LANGUAGES.find((language) => language.code === "en");
+    const otherLanguages = LANGUAGES.filter((language) => language.code !== "en");
+    if (!english) return LANGUAGES;
+    if (recommendedLangs.length === 0) return [english, ...otherLanguages];
     const recSet = new Set(recommendedLangs);
     const prioritized = recommendedLangs
-      .map((code) => LANGUAGES.find((l) => l.code === code))
+      .filter((code) => code !== "en")
+      .map((code) => otherLanguages.find((language) => language.code === code))
       .filter((x): x is (typeof LANGUAGES)[number] => Boolean(x));
-    const rest = LANGUAGES.filter((l) => !recSet.has(l.code));
-    return [...prioritized, ...rest];
+    const rest = otherLanguages.filter((language) => !recSet.has(language.code));
+    return [english, ...prioritized, ...rest];
   }, [recommendedLangs]);
 
   const activeT = TRANSLATIONS[currentLanguage || "hinglish"];
+  const hearingLanguageLabel = hearingLocale.startsWith("en")
+    ? "English / Hinglish"
+    : LANGUAGES.find((language) => language.sttLocale === hearingLocale)?.englishName || hearingLocale;
 
   return (
     <div className="flex flex-col h-full bg-[#F8FAFC] relative overflow-hidden">
@@ -214,8 +225,9 @@ export const LanguageScreen: React.FC<LanguageScreenProps> = ({
             onClick={toggleHearingLocale}
             className="px-3 py-1 rounded-full bg-white border border-[#E2E8F0] text-[11px] font-semibold text-[#475569] hover:border-[#1D4ED8]"
             aria-label="Switch speech recognition language"
+            title="Tap to change the language used to recognize your speech"
           >
-            {hearingLocale.startsWith("hi") ? "सुनने की भाषा: हिन्दी · बदलें" : "Listening: English · change"}
+            Listening: {hearingLanguageLabel} · change
           </button>
 
           {(interimText || voiceHint) && (

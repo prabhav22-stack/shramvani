@@ -233,6 +233,7 @@ const KEYWORD_TO_LOCALE: { code: LanguageCode; terms: string[] }[] = [
 
 export interface OnboardingVoiceDetails {
   language: LanguageCode | null;
+  languageExplicit: boolean;
   name?: string;
   city?: string;
   state?: string;
@@ -343,7 +344,7 @@ function extractWorkerName(text: string): string | undefined {
 
 export function parseOnboardingUtterance(transcript: string): OnboardingVoiceDetails {
   const text = transcript.toLocaleLowerCase().replace(/[।॥]/g, ".").trim();
-  if (!text) return { language: null };
+  if (!text) return { language: null, languageExplicit: false };
 
   const stateMatch = [...STATE_LOCALES]
     .sort((a, b) => Math.max(...b.aliases.map((x) => x.length)) - Math.max(...a.aliases.map((x) => x.length)))
@@ -357,6 +358,7 @@ export function parseOnboardingUtterance(transcript: string): OnboardingVoiceDet
 
   return {
     language: explicitLanguage || stateMatch?.language || cityMatch?.language || matchLanguageOrCity(text),
+    languageExplicit: Boolean(explicitLanguage),
     name: extractWorkerName(transcript),
     city: cityMatch?.city,
     state: stateMatch?.state || cityMatch?.state,
