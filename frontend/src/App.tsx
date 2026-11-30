@@ -1298,7 +1298,7 @@ export default function App() {
     const sample =
       activeLanguage === "en"
         ? "Namaste! I am your ShramVani voice companion. Your accounts are safe with me."
-        : "नमस्ते जी! श्रमवाणी में आपका स्वागत है। मैं आपका हिसाब संभाल रही हूँ।";
+        : "नमस्ते! श्रमवाणी में आपका स्वागत है। मैं आपका हिसाब संभाल रही हूँ।";
     // Save temporarily & play immediately using selected persona/speed
     handleSaveWorkerProfile(profileDraft);
     const prevSpeak = normalizeHindiAssistantSpeech(sample);

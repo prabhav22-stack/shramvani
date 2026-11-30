@@ -63,7 +63,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           ShramVani · {t.brandTagline}
         </div>
         <h1 className="text-[22px] font-extrabold text-[#0F172A] mt-1.5 leading-snug tracking-tight">
-          नमस्ते जी, श्रमवाणी में स्वागत है
+          नमस्ते, श्रमवाणी में स्वागत है
         </h1>
         <p className="text-[13px] text-[#475569] mt-1.5 leading-relaxed max-w-[310px]">
           आपकी मेहनत, आपका हिसाब — बस बोलकर
