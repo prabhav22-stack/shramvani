@@ -42,8 +42,8 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
       audioOn: "आवाज़ चालू",
       audioOff: "आवाज़ बंद",
       stepOf: "कदम {current} / {total}",
-      loadSampleStart: "सैंपल डेटा के साथ शुरू करें",
-      startFresh: "खाली खाते से शुरू करें",
+      loadSampleStart: "डेमो डेटा के साथ शुरू करें",
+      startFresh: "खाली खाते से शुरुआत करें",
     },
     steps: [
       {
@@ -156,9 +156,9 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
           "फर्जी QR, पिन मांगने या नकली रिफंड की ठगी पर लाल अलर्ट और 1930 हेल्पलाइन तुरंत मिलेगी।",
         ],
         spokenFemale:
-          "आखिरी कदम: 'बैंक' टैब। यहाँ कोई भी पेमेंट स्क्रीनशॉट डालें, ऐप पढ़कर बताएगा कि पैसा सच में आया या कोई धोखाधड़ी है। याद रखें, पैसे लेने के लिए कभी UPI पिन नहीं डालना होता। अब नीचे से चुनें कि आप सैंपल डेटा के साथ शुरू करना चाहती हैं या खाली खाते से।",
+          "आखिरी कदम: 'बैंक' टैब। यह डेमो डेटा प्रोटोटाइप को जाँचने के लिए है। इसे चुनें या खाली खाते से शुरुआत करें। पैसे लेने के लिए कभी UPI पिन न डालें।",
         spokenMale:
-          "आखिरी कदम: 'बैंक' टैब। यहाँ कोई भी पेमेंट स्क्रीनशॉट डालें, ऐप पढ़कर बताएगा कि पैसा सच में आया या कोई धोखाधड़ी है। याद रखें, पैसे लेने के लिए कभी UPI पिन नहीं डालना होता। अब नीचे से चुनें कि आप सैंपल डेटा के साथ शुरू करना चाहते हैं या खाली खाते से।",
+          "आखिरी कदम: 'बैंक' टैब। यह डेमो डेटा प्रोटोटाइप को जाँचने के लिए है। इसे चुनें या खाली खाते से शुरुआत करें। पैसे लेने के लिए कभी UPI पिन न डालें।",
         targetTour: "bank-upload",
         tab: "bank",
       },
@@ -176,8 +176,8 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
       audioOn: "आवाज़ चालू",
       audioOff: "आवाज़ बंद",
       stepOf: "चरण {current} / {total}",
-      loadSampleStart: "सैंपल डेटा के साथ शुरू करें",
-      startFresh: "खाली खाते से शुरू करें",
+      loadSampleStart: "डेमो डेटा के साथ शुरू करें",
+      startFresh: "खाली खाते से शुरुआत करें",
     },
     steps: [
       {
@@ -310,8 +310,8 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
       audioOn: "Voice On",
       audioOff: "Voice Off",
       stepOf: "Step {current} / {total}",
-      loadSampleStart: "Load Sample Data & Start",
-      startFresh: "Start Fresh",
+      loadSampleStart: "Start with Demo Data",
+      startFresh: "Start with an Empty Account",
     },
     steps: [
       {
@@ -423,9 +423,9 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
           "Catches fake QR, PIN, and refund scams with a Red Alert & 1930 Cyber Helpline.",
         ],
         spokenFemale:
-          "Finally, the Bank Safety tab lets you upload any payment screenshot to auto-match client credits and detect UPI scams with a 1-tap 1930 helpline button. Choose below to load sample data or start fresh!",
+          "Demo data is provided to help you test this prototype. Choose it to explore the app, or start with an empty account. Never enter your UPI PIN to receive money.",
         spokenMale:
-          "Finally, the Bank Safety tab lets you upload any payment screenshot to auto-match client credits and detect UPI scams with a 1-tap 1930 helpline button. Choose below to load sample data or start fresh!",
+          "Demo data is provided to help you test this prototype. Choose it to explore the app, or start with an empty account. Never enter your UPI PIN to receive money.",
         targetTour: "bank-upload",
         tab: "bank",
       },
@@ -443,8 +443,8 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
       audioOn: "குரல் ஆன்",
       audioOff: "குரல் ஆஃப்",
       stepOf: "படி {current} / {total}",
-      loadSampleStart: "மாதிரி தரவுடன் தொடங்கு",
-      startFresh: "புதிய கணக்கில் தொடங்கு",
+      loadSampleStart: "டெமோ தரவுடன் தொடங்கு",
+      startFresh: "காலிக் கணக்குடன் தொடங்கு",
     },
     steps: [
       {
@@ -575,7 +575,7 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
       audioOn: "వాయిస్ ఆన్",
       audioOff: "వాయిస్ ఆఫ్",
       stepOf: "దశ {current} / {total}",
-      loadSampleStart: "శాంపిల్ డేటాతో ప్రారంభించండి",
+      loadSampleStart: "డెమో డేటాతో ప్రారంభించండి",
       startFresh: "ఖాళీ ఖాతాతో ప్రారంభించండి",
     },
     steps: [
@@ -707,7 +707,7 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
       audioOn: "आवाज चालू",
       audioOff: "आवाज बंद",
       stepOf: "पायरी {current} / {total}",
-      loadSampleStart: "नमुना डेटासह सुरू करा",
+      loadSampleStart: "डेमो डेटासह सुरू करा",
       startFresh: "नवीन खात्याने सुरू करा",
     },
     steps: [
@@ -839,7 +839,7 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
       audioOn: "ಧ್ವನಿ ಆನ್",
       audioOff: "ಧ್ವನಿ ಆಫ್",
       stepOf: "ಹಂತ {current} / {total}",
-      loadSampleStart: "ಮಾದರಿ ಡೇಟಾದೊಂದಿಗೆ ಪ್ರಾರಂಭಿಸಿ",
+      loadSampleStart: "ಡೆಮೋ ಡೇಟಾದೊಂದಿಗೆ ಪ್ರಾರಂಭಿಸಿ",
       startFresh: "ಹೊಸ ಖಾತೆಯೊಂದಿಗೆ ಪ್ರಾರಂಭಿಸಿ",
     },
     steps: [
@@ -971,7 +971,7 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
       audioOn: "ভয়েস চালু",
       audioOff: "ভয়েস বন্ধ",
       stepOf: "ধাপ {current} / {total}",
-      loadSampleStart: "নমুনা ডেটা নিয়ে শুরু করুন",
+      loadSampleStart: "ডেমো ডেটা নিয়ে শুরু করুন",
       startFresh: "খালি অ্যাকাউন্ট দিয়ে শুরু করুন",
     },
     steps: [
@@ -1103,7 +1103,7 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
       audioOn: "અવાજ ચાલુ",
       audioOff: "અવાજ બંધ",
       stepOf: "પગલું {current} / {total}",
-      loadSampleStart: "સેમ્પલ ડેટા સાથે શરૂ કરો",
+      loadSampleStart: "ડેમો ડેટા સાથે શરૂ કરો",
       startFresh: "ખાલી ખાતાથી શરૂ કરો",
     },
     steps: [
@@ -1235,7 +1235,7 @@ export const TUTORIAL_BY_LANG: Record<LanguageCode, TutorialLangBundle> = {
       audioOn: "ശബ്ദം ഓൺ",
       audioOff: "ശബ്ദം ഓഫ്",
       stepOf: "ഘട്ടം {current} / {total}",
-      loadSampleStart: "സാമ്പിൾ ഡാറ്റയോടെ തുടങ്ങുക",
+      loadSampleStart: "ഡെമോ ഡാറ്റയോടെ തുടങ്ങുക",
       startFresh: "പുതിയ അക്കൗണ്ടിൽ തുടങ്ങുക",
     },
     steps: [

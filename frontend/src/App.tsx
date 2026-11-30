@@ -284,7 +284,7 @@ export default function App() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [demoDataMode, setDemoDataMode] = useState(() => safeLocalGet("shramvani_demo_data_mode") !== "false");
+  const [demoDataMode, setDemoDataMode] = useState(() => safeLocalGet("shramvani_demo_data_mode") === "true");
   const [demoPassbookOpen, setDemoPassbookOpen] = useState(false);
   const [demoConfirmAnimating, setDemoConfirmAnimating] = useState(false);
   const [completedScenarioIds, setCompletedScenarioIds] = useState<string[]>([]);
@@ -843,8 +843,14 @@ export default function App() {
   const handleTutorialLoadSample = async () => {
     stopSpeaking();
     try {
-      await api.seedDemo();
       clearLocalDemoState();
+      const seeded = await api.seedDemo();
+      safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
+        workCards: seeded.work_cards,
+        ledgerEntries: seeded.ledger_entries,
+        dues: seeded.dues,
+        bankAlerts: seeded.bank_alerts,
+      }));
       await resetWorkerNameForDemo();
       setDemoDataMode(true);
       safeLocalSet("shramvani_demo_data_mode", "true");
@@ -919,20 +925,10 @@ export default function App() {
           result.work_card!,
           ...current.filter((item) => item.id !== card.id && item.id !== result.work_card!.id),
         ]);
-        const cached = readOfflineDataCache();
-        safeLocalSet(
-          LS_DATA_CACHE_KEY,
-          JSON.stringify({
-            workCards: [
-              result.work_card,
-              ...(cached?.workCards || []).filter((item) => item.id !== card.id && item.id !== result.work_card!.id),
-            ],
-            ledgerEntries: cached?.ledgerEntries || [],
-            dues: cached?.dues || null,
-            bankAlerts: cached?.bankAlerts || [],
-          })
-        );
       }
+      // Refresh again after replacing any stale cached card ID, so earnings
+      // and pending dues reflect the attendance entry that was just saved.
+      await refreshData();
       playSuccess(audioMuted);
       triggerSnapshotHighlight();
       const message = activeLanguage === "en"
@@ -1205,25 +1201,26 @@ export default function App() {
     setResetting(true);
     try {
       clearLocalDemoState();
+      let seededData: Awaited<ReturnType<typeof api.seedDemo>> | null = null;
       if (nextMode) {
-        const seeded = await api.seedDemo();
-        safeLocalSet(
-          LS_DATA_CACHE_KEY,
-          JSON.stringify({
-            workCards: seeded.work_cards,
-            ledgerEntries: seeded.ledger_entries,
-            dues: seeded.dues,
-            bankAlerts: seeded.bank_alerts,
-          })
-        );
+        seededData = await api.seedDemo();
       } else {
         await api.clearDemo();
       }
       await resetWorkerNameForDemo();
       setDemoDataMode(nextMode);
       safeLocalSet("shramvani_demo_data_mode", String(nextMode));
+      if (seededData) {
+        const seeded = seededData;
+        safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
+          workCards: seeded.work_cards,
+          ledgerEntries: seeded.ledger_entries,
+          dues: seeded.dues,
+          bankAlerts: seeded.bank_alerts,
+        }));
+      }
       await refreshData();
-      showToast(nextMode ? (activeLanguage === "en" ? "Sample demo data loaded." : "डेमो नमूना डेटा लोड हो गया।") : t.demoClearedMsg, "success");
+      showToast(nextMode ? (activeLanguage === "en" ? "Demo data loaded." : "डेमो डेटा लोड हो गया।") : t.demoClearedMsg, "success");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Could not update demo data", "info");
     } finally {
