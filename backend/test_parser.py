@@ -193,7 +193,8 @@ def test_db_init_and_reset(tmp_path):
 
     database.reset_db(db_file)
     with database.db_session(db_file) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM work_cards").fetchone()[0] == 3
+        assert conn.execute("SELECT COUNT(*) FROM work_cards").fetchone()[0] == 6
+        assert conn.execute("SELECT COUNT(*) FROM ledger_entries").fetchone()[0] == 23
 
 
 def test_tts_preprocessor():
@@ -753,6 +754,7 @@ def test_empty_database_api_safety_seed_clear_and_idempotency(monkeypatch, tmp_p
 
     main.demo_seed()
     seed_counts = (len(main.list_work_cards()), len(main.list_ledger()), len(main.list_bank_alerts()))
+    assert seed_counts[:2] == (6, 23)
     main.demo_seed()
     assert (len(main.list_work_cards()), len(main.list_ledger()), len(main.list_bank_alerts())) == seed_counts
 
@@ -774,6 +776,9 @@ def test_empty_database_api_safety_seed_clear_and_idempotency(monkeypatch, tmp_p
     with pytest.raises(HTTPException) as zero_payment:
         main.mark_due_paid(1, MarkPaidRequest(amount=0))
     assert zero_payment.value.status_code == 400
+    with pytest.raises(HTTPException) as overpayment:
+        main.mark_due_paid(1, MarkPaidRequest(amount=999999))
+    assert overpayment.value.status_code == 400
     main.demo_clear()
     assert main.list_work_cards() == []
     assert main.list_ledger() == []

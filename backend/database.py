@@ -132,7 +132,6 @@ def seed_data(conn: sqlite3.Connection) -> None:
         [
             (1, "earning", 650.0, 1.0, "Full day wall primer & putty", "confirmed"),
             (1, "earning", 650.0, 1.0, "Bedroom paint coat", "confirmed"),
-            (1, "earning", 325.0, 0.5, "Touch-up work", "confirmed"),
             (1, "parts", 180.0, None, "Sandpaper & turpentine oil", "confirmed"),
             (1, "advance", 200.0, None, "Tea & lunch kharchi", "confirmed"),
             (1, "payment", 500.0, None, "Part payment received", "paid"),

@@ -18,5 +18,3 @@ frontend/dist/
 
 # Local-only demo tools
 demo_tools/
-.vercel
-.env*

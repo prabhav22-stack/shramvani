@@ -620,7 +620,7 @@ export function buildLocalizedWhatsAppBill(
   lang: LanguageCode,
   isPlaceholder = false
 ): string {
-  const amt = Math.max(0, Math.round(client.net_pending));
+  const amt = Math.max(0, client.net_pending);
   const trade = getTradeMeta(client.trade, lang).label;
   const placeholderNote = lang === "hi"
     ? " (placeholder — अपनी UPI ID डालें)"

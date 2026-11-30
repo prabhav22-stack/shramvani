@@ -99,7 +99,7 @@ Once `frontend/dist` is built, FastAPI serves the entire SPA directly on `http:/
 1. Start ShramVani with Docker using the command above, or run the backend and frontend using the local development instructions.
 2. Open **http://localhost:8000**. On first use, choose one of the 10 supported languages. You can select it by tapping a language or using **Speak your language**.
 3. Press **Get Started**. When the app offers the guided tour, choose to start it or skip it. The tour can be replayed later from **Guide** in the top bar or from the Demo drawer.
-4. In the tour's final step, choose **Load Sample Data & Start** to explore with example clients and ledger entries, or **Start Fresh** for an empty ledger.
+4. In the tour's final step, choose **Start with Demo Data** to test the prototype with the same six work cards and 23 ledger entries used by the Demo panel, or **Start with an Empty Account**.
 5. Open the profile from the name/edit control in the top bar to set the worker's name, trade, UPI address, and preferred ShramVani voice. The app can run without API keys; an unset optional AI key keeps it in local mode.
 
 ### 2. Create a client or work card
@@ -114,7 +114,7 @@ Once `frontend/dist` is built, FastAPI serves the entire SPA directly on `http:/
 1. On **Log**, tap the microphone and describe the work and any money received or spent. For example: “Aaj Ramesh ji ke yahan dedh din kaam, 500 nahi 600 kharchi liya, aur 280 ka brush kharida.”
 2. Review the parsed entries. Tap a draft's category badge to change its type, or edit a highlighted field if the amount or client needs correction.
 3. Confirm to save the entries. Use **Undo** if you need to reverse a recent saved entry.
-4. To mark attendance, tap **+1 day** on the client's active work card for a full day. It is recorded immediately and a full confirmation message appears with an **Undo** option. You can also ask by voice to mark a client's full or half day, review the parsed entry, and confirm it.
+4. To mark attendance, tap **Today's Attendance** on the client's active work card. It records one full workday for today immediately and shows a confirmation with an **Undo** option. You can also ask by voice to mark a client's full or half day, review the parsed entry, and confirm it.
 5. To record a payment from a client, say who paid and how much, or try the **Record a UPI payment** judge demo.
 
 ### 4. Review dues and send a bill
@@ -134,7 +134,7 @@ Once `frontend/dist` is built, FastAPI serves the entire SPA directly on `http:/
 
 1. Tap **Demo** in the top bar to open the judge scenario drawer.
 2. The drawer contains **20 one-tap scenarios** covering client setup, work and expenses, corrections, disambiguation, attendance, settlements, passbook, offline queue, bank screenshot reading, and five scam/charge examples. Each row shows what it will demonstrate and the sample worker utterance or message.
-3. Use **Demo data ON/OFF** to load the sample client records or clear demo data and return to a fresh ledger. Choose **Reset Demo Data** when you want to clear the demo run, then load the sample data again if a scenario needs sample clients.
+3. Use **Demo data ON/OFF** to load the six sample work cards and 23 ledger entries or clear demo data and return to an empty ledger. Choose **Reset Demo Data** when you want to clear the demo run, then load demo data again if a scenario needs sample clients.
 4. Select a scenario to watch the live app switch to the relevant screen, process the sample through the app, and show its result. If the app asks for confirmation, follow the highlighted confirmation action displayed in the flow.
 
 ### 7. Use voice when offline

@@ -17,7 +17,7 @@ export default defineConfig({
         start_url: "/",
         icons: [
           {
-            src: "/vite.svg",
+            src: "/shramvani.svg",
             sizes: "192x192",
             type: "image/svg+xml",
           },

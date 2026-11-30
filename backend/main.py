@@ -459,6 +459,8 @@ def mark_due_paid(card_id: int, payload: MarkPaidRequest) -> Dict[str, object]:
     pay_amount = float(payload.amount) if payload.amount is not None else max(0.0, target.net_pending)
     if pay_amount <= 0:
         raise HTTPException(status_code=400, detail="No pending amount to mark as paid")
+    if pay_amount > target.net_pending:
+        raise HTTPException(status_code=400, detail="Payment amount cannot exceed the pending balance")
 
     note = payload.note or f"Settlement payment received ({target.client_name})"
     with db_session() as conn:
@@ -630,9 +632,9 @@ def demo_seed() -> Dict[str, object]:
     return {
         "ok": True,
         "message": "Sample demo data loaded cleanly",
-        "work_cards": [card.dict() for card in _fetch_work_cards()],
-        "ledger_entries": [entry.dict() for entry in _fetch_ledger_entries()],
-        "dues": _compute_dues().dict(),
+        "work_cards": [card.model_dump() for card in _fetch_work_cards()],
+        "ledger_entries": [entry.model_dump() for entry in _fetch_ledger_entries()],
+        "dues": _compute_dues().model_dump(),
         "bank_alerts": [],
     }
 

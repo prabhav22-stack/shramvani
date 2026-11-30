@@ -1018,9 +1018,17 @@ export default function App() {
     setDemoOpen(false);
     if (isOffline && scenario.type !== "offline_queue") setIsOffline(false);
     if (scenario.type !== "passbook") setDemoPassbookOpen(false);
-    if (scenario.requiresDemoClients && demoDataMode && workCards.length === 0 && ledgerEntries.length === 0 && bankAlerts.length === 0) {
+    if (scenario.requiresDemoClients && workCards.length === 0 && ledgerEntries.length === 0 && bankAlerts.length === 0) {
       try {
-        await api.seedDemo();
+        const seeded = await api.seedDemo();
+        safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
+          workCards: seeded.work_cards,
+          ledgerEntries: seeded.ledger_entries,
+          dues: seeded.dues,
+          bankAlerts: seeded.bank_alerts,
+        }));
+        setDemoDataMode(true);
+        safeLocalSet("shramvani_demo_data_mode", "true");
         await refreshData();
       } catch (err) {
         showToast(err instanceof Error ? `Could not load demo clients: ${err.message}` : "Could not load demo clients", "info");

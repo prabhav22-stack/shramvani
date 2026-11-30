@@ -148,12 +148,12 @@ export const DuesTab: React.FC<DuesTabProps> = ({
   }, [activeSettlementCardId, dues]);
 
   const buildWhatsAppData = (client: ClientDueSummary) => {
-    const amt = Math.max(0, Math.round(client.net_pending));
+    const amt = Math.max(0, Number(client.net_pending.toFixed(2)));
     const hasRealUpiId = !isPlaceholderUpiId(workerProfile.upiId);
     const upiId = hasRealUpiId ? workerProfile.upiId.trim() : UPI_PLACEHOLDER;
     const payee = encodeURIComponent(workerProfile.name || "ShramVaniWorker");
     const upiLink = hasRealUpiId
-      ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${payee}&am=${amt}&cu=INR`
+      ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${payee}&am=${amt.toFixed(2)}&cu=INR`
       : "";
     const msg = buildLocalizedWhatsAppBill(client, upiId, waMode, language, !hasRealUpiId);
     const waHref = `https://wa.me/?text=${encodeURIComponent(msg)}`;
