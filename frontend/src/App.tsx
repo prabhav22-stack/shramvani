@@ -39,6 +39,7 @@ const LS_OFFLINE_QUEUE_KEY = "shramvani_offline_queue";
 const LS_PROFILE_KEY = "shramvani_worker_profile";
 const LS_MUTED_KEY = "shramvani_audio_muted";
 const LS_DATA_CACHE_KEY = "shramvani_offline_data_cache";
+const LS_TODAY_ATTENDANCE_KEY = "shramvani_today_attendance";
 const SS_WELCOMED_KEY = "shramvani_session_welcomed";
 const LS_TUTORIAL_DONE_KEY = "shramvani_tutorial_done";
 
@@ -56,6 +57,39 @@ function safeSessionGet(key: string): string | null {
 
 function safeSessionSet(key: string, value: string): void {
   try { if (typeof window !== "undefined") window.sessionStorage.setItem(key, value); } catch { /* Session storage is optional. */ }
+}
+
+function getLocalDayKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function getAttendanceClientKey(card: Pick<WorkCard, "client_name" | "trade">): string {
+  return `${card.client_name.trim().toLocaleLowerCase()}|${card.trade.trim().toLocaleLowerCase()}`;
+}
+
+function isLocalDateToday(value: string, today: string): boolean {
+  const normalized = value.includes("T") ? value : value.replace(" ", "T");
+  const parsed = new Date(normalized);
+  if (Number.isNaN(parsed.getTime())) return false;
+  const date = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")}`;
+  return date === today;
+}
+
+function readTodayAttendance(): { date: string; keys: string[] } {
+  const today = getLocalDayKey();
+  try {
+    const parsed = JSON.parse(safeLocalGet(LS_TODAY_ATTENDANCE_KEY) || "null") as
+      | { date?: string; keys?: string[] }
+      | null;
+    const savedKeys = parsed?.date === today && Array.isArray(parsed.keys) ? parsed.keys : [];
+    const cachedKeys = (readOfflineDataCache()?.ledgerEntries || [])
+      .filter((entry) => entry.note === "Attendance marked · full day" && isLocalDateToday(entry.created_at, today))
+      .map((entry) => getAttendanceClientKey(entry));
+    return { date: today, keys: Array.from(new Set([...savedKeys, ...cachedKeys])) };
+  } catch {
+    return { date: today, keys: [] };
+  }
 }
 
 interface OfflineDataCache {
@@ -276,6 +310,7 @@ export default function App() {
   const [bankAlerts, setBankAlerts] = useState<BankAlert[]>(
     () => readOfflineDataCache()?.bankAlerts || []
   );
+  const [todayAttendance, setTodayAttendance] = useState(readTodayAttendance);
 
   const [pendingParse, setPendingParse] = useState<VoiceParseResponse | null>(null);
   const [focusRepairSignal, setFocusRepairSignal] = useState(0);
@@ -289,6 +324,7 @@ export default function App() {
   const [demoConfirmAnimating, setDemoConfirmAnimating] = useState(false);
   const [completedScenarioIds, setCompletedScenarioIds] = useState<string[]>([]);
   const frameRef = useRef<HTMLDivElement>(null);
+  const attendanceInFlightRef = useRef(new Set<string>());
   const startTutorialAfterLanguageRef = useRef(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [tutorialStep, setTutorialStep] = useState(0);
@@ -437,6 +473,18 @@ export default function App() {
     const { entryIds, cardIdCreated } = toast.undoData;
     setToast(null);
     await api.undoLedger({ entry_ids: entryIds, card_id_created: cardIdCreated });
+    const undoneAttendanceKeys = ledgerEntries
+      .filter((entry) => entryIds.includes(entry.id) && entry.note === "Attendance marked · full day")
+      .map((entry) => `${entry.client_name.trim().toLocaleLowerCase()}|${entry.trade.trim().toLocaleLowerCase()}`);
+    if (undoneAttendanceKeys.length) {
+      const currentAttendance = readTodayAttendance();
+      const nextAttendance = {
+        date: getLocalDayKey(),
+        keys: currentAttendance.keys.filter((key) => !undoneAttendanceKeys.includes(key)),
+      };
+      setTodayAttendance(nextAttendance);
+      safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(nextAttendance));
+    }
     if (cardIdCreated !== null) {
       const cached = readOfflineDataCache();
       const remainingCards = (cached?.workCards || []).filter((card) => card.id !== cardIdCreated);
@@ -778,6 +826,9 @@ export default function App() {
     setPendingParse(null);
     setActiveSettlementCardId(null);
     setCompletedScenarioIds([]);
+    const freshAttendance = { date: getLocalDayKey(), keys: [] as string[] };
+    setTodayAttendance(freshAttendance);
+    safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(freshAttendance));
     safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({ workCards: [], ledgerEntries: [], dues: null, bankAlerts: [] }));
   };
 
@@ -898,6 +949,13 @@ export default function App() {
       return;
     }
 
+    const attendanceKey = getAttendanceClientKey(card);
+    if (todayAttendance.date === getLocalDayKey() && todayAttendance.keys.includes(attendanceKey)) {
+      return;
+    }
+    if (attendanceInFlightRef.current.has(attendanceKey)) return;
+
+    attendanceInFlightRef.current.add(attendanceKey);
     setIsProcessing(true);
     try {
       const result = await api.confirmLedger({
@@ -919,16 +977,91 @@ export default function App() {
           phone: card.phone,
         },
       });
-      await refreshData();
-      if (result.work_card) {
-        setWorkCards((current) => [
-          result.work_card!,
-          ...current.filter((item) => item.id !== card.id && item.id !== result.work_card!.id),
-        ]);
-      }
-      // Refresh again after replacing any stale cached card ID, so earnings
-      // and pending dues reflect the attendance entry that was just saved.
-      await refreshData();
+      const attendanceEntry = result.entries[0];
+      if (!attendanceEntry) throw new Error("Attendance was not returned by the server");
+
+      // Apply the confirmed server response locally before doing another read.
+      // On Vercel, a follow-up read can land on a different temporary SQLite instance.
+      const resolvedCard = result.work_card || card;
+      const nextWorkCards = [
+        resolvedCard,
+        ...workCards.filter((item) => item.id !== card.id && item.id !== resolvedCard.id),
+      ];
+      const nextLedgerEntries = [
+        ...ledgerEntries.filter((item) => !result.entries.some((saved) => saved.id === item.id)),
+        ...result.entries,
+      ];
+      const priorDues = dues || {
+        clients: [],
+        income_passbook: {
+          month_label: new Date().toLocaleDateString("en-IN", { month: "long", year: "numeric" }),
+          total_confirmed_earnings: 0,
+          total_parts_reimbursed: 0,
+          total_verified_jobs: 0,
+          active_clients: 0,
+        },
+      };
+      const entryAmount = Number(attendanceEntry.amount) || 0;
+      const entryDays = Number(attendanceEntry.days) || 1;
+      const dueIndex = priorDues.clients.findIndex(
+        (item) => item.card_id === attendanceEntry.card_id ||
+          getAttendanceClientKey(item) === getAttendanceClientKey(resolvedCard)
+      );
+      const currentDue = dueIndex >= 0
+        ? priorDues.clients[dueIndex]
+        : {
+            card_id: attendanceEntry.card_id,
+            client_name: resolvedCard.client_name,
+            trade: resolvedCard.trade,
+            daily_rate: resolvedCard.daily_rate,
+            leave_rule: resolvedCard.leave_rule,
+            payout_cycle: resolvedCard.payout_cycle,
+            phone: resolvedCard.phone,
+            total_days: 0,
+            total_earnings: 0,
+            total_parts: 0,
+            total_advances: 0,
+            total_payments: 0,
+            net_pending: 0,
+            entries: [],
+          };
+      const updatedDue = {
+        ...currentDue,
+        card_id: attendanceEntry.card_id,
+        total_days: Math.round((currentDue.total_days + entryDays) * 100) / 100,
+        total_earnings: Math.round((currentDue.total_earnings + entryAmount) * 100) / 100,
+        net_pending: Math.round((currentDue.net_pending + entryAmount) * 100) / 100,
+        entries: [...currentDue.entries, ...result.entries],
+      };
+      const nextClients = priorDues.clients.filter((_, index) => index !== dueIndex);
+      const nextDues: DuesResponse = {
+        clients: [updatedDue, ...nextClients],
+        income_passbook: {
+          ...priorDues.income_passbook,
+          total_confirmed_earnings:
+            Math.round((priorDues.income_passbook.total_confirmed_earnings + entryAmount) * 100) / 100,
+          total_verified_jobs: priorDues.income_passbook.total_verified_jobs + 1,
+          active_clients: dueIndex >= 0
+            ? priorDues.income_passbook.active_clients
+            : priorDues.income_passbook.active_clients + 1,
+        },
+      };
+      const storedAttendance = readTodayAttendance();
+      const nextAttendance = {
+        date: getLocalDayKey(),
+        keys: Array.from(new Set([...storedAttendance.keys, attendanceKey])),
+      };
+      setWorkCards(nextWorkCards);
+      setLedgerEntries(nextLedgerEntries);
+      setDues(nextDues);
+      setTodayAttendance(nextAttendance);
+      safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(nextAttendance));
+      safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
+        workCards: nextWorkCards,
+        ledgerEntries: nextLedgerEntries,
+        dues: nextDues,
+        bankAlerts,
+      }));
       playSuccess(audioMuted);
       triggerSnapshotHighlight();
       const message = activeLanguage === "en"
@@ -936,7 +1069,7 @@ export default function App() {
         : `आज ${card.client_name} के काम की हाज़िरी लग चुकी है।`;
       showToast(message, "success", {
         entryIds: result.entries.map((entry) => entry.id),
-        cardIdCreated: null,
+        cardIdCreated: result.work_card?.id ?? null,
       });
     } catch (err) {
       showToast(
@@ -944,6 +1077,7 @@ export default function App() {
         "info"
       );
     } finally {
+      attendanceInFlightRef.current.delete(attendanceKey);
       setIsProcessing(false);
     }
   };
@@ -1447,6 +1581,7 @@ export default function App() {
                   demoRole={demoRole}
                   hearingLocale={hearingLocale}
                   isProcessing={isProcessing || isDemoProcessing}
+                  todayAttendanceKeys={todayAttendance.date === getLocalDayKey() ? todayAttendance.keys : []}
                   confirmedText={confirmedText}
                   interimText={interimText}
                   silenceRemainingMs={silenceRemainingMs}

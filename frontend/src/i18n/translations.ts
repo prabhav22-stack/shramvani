@@ -181,6 +181,7 @@ export interface UIStrings {
   welcomeChangeLang: string;
   speakBalanceBtn: string;
   quickDayBtn: string;
+  quickDayDoneBtn: string;
   undoBtn: string;
   entrySavedMsg: string;
   correctionAppliedLabel: string;
@@ -349,6 +350,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     welcomeChangeLang: "Bhasha Badlein",
     speakBalanceBtn: "Sunein",
     quickDayBtn: "Aaj ki haazri",
+    quickDayDoneBtn: 'Aaj ki haazri lag chuki hai',
     undoBtn: "Undo",
     entrySavedMsg: "Hisaab save ho gaya!",
     correctionAppliedLabel: "Sudhara gaya",
@@ -525,6 +527,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     welcomeChangeLang: "भाषा बदलें",
     speakBalanceBtn: "सुनें",
     quickDayBtn: "आज की हाज़िरी",
+    quickDayDoneBtn: 'आज की हाज़िरी लग चुकी है',
     undoBtn: "वापस लें",
     entrySavedMsg: "हिसाब पक्का सेव हो गया!",
     correctionAppliedLabel: "सुधारा गया",
@@ -701,6 +704,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     welcomeChangeLang: "மொழி மாற்று",
     speakBalanceBtn: "கேள்",
     quickDayBtn: "இன்றைய வருகை",
+    quickDayDoneBtn: 'இன்றைய வருகை பதிவு செய்யப்பட்டது',
     undoBtn: "திரும்பப் பெறு",
     entrySavedMsg: "கணக்கு சேமிக்கப்பட்டது!",
     correctionAppliedLabel: "திருத்தப்பட்டது",
@@ -871,6 +875,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     welcomeChangeLang: "భాష మార్చండి",
     speakBalanceBtn: "వినండి",
     quickDayBtn: "నేటి హాజరు",
+    quickDayDoneBtn: 'నేటి హాజరు నమోదైంది',
     undoBtn: "వెనక్కి",
     entrySavedMsg: "లెక్క సేవ్ అయింది!",
     correctionAppliedLabel: "సవరించబడింది",
@@ -1037,6 +1042,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     welcomeChangeLang: "भाषा बदला",
     speakBalanceBtn: "ऐका",
     quickDayBtn: "आजची हजेरी",
+    quickDayDoneBtn: 'आजची हजेरी लागली आहे',
     undoBtn: "परत घ्या",
     entrySavedMsg: "हिशोब सेव्ह झाला!",
     correctionAppliedLabel: "दुरुस्त केले",
@@ -1203,6 +1209,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     welcomeChangeLang: "ಭಾಷೆ ಬದಲಿಸಿ",
     speakBalanceBtn: "ಕೇಳಿ",
     quickDayBtn: "ಇಂದಿನ ಹಾಜರಾತಿ",
+    quickDayDoneBtn: 'ಇಂದಿನ ಹಾಜರಾತಿ ಆಗಿದೆ',
     undoBtn: "ಹಿಂಪಡೆಯಿರಿ",
     entrySavedMsg: "ಲೆಕ್ಕ ಉಳಿಸಲಾಗಿದೆ!",
     correctionAppliedLabel: "ತಿದ್ದುಪಡಿಯಾಗಿದೆ",
@@ -1369,6 +1376,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     welcomeChangeLang: "ভাষা বদলান",
     speakBalanceBtn: "শুনুন",
     quickDayBtn: "আজকের হাজিরা",
+    quickDayDoneBtn: 'আজকের হাজিরা হয়ে গেছে',
     undoBtn: "ফিরিয়ে নিন",
     entrySavedMsg: "হিসাব সেভ হয়েছে!",
     correctionAppliedLabel: "সংশোধিত",
@@ -1535,6 +1543,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     welcomeChangeLang: "ભાષા બદલો",
     speakBalanceBtn: "સાંભળો",
     quickDayBtn: "આજની હાજરી",
+    quickDayDoneBtn: 'આજની હાજરી નોંધાઈ ગઈ છે',
     undoBtn: "પાછું લો",
     entrySavedMsg: "હિસાબ સેવ થઈ ગયો!",
     correctionAppliedLabel: "સુધારેલ",
@@ -1701,6 +1710,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     welcomeChangeLang: "ഭാഷ മാറ്റുക",
     speakBalanceBtn: "കേൾക്കുക",
     quickDayBtn: "ഇന്നത്തെ ഹാജർ",
+    quickDayDoneBtn: 'ഇന്നത്തെ ഹാജർ രേഖപ്പെടുത്തി',
     undoBtn: "തിരിച്ചെടുക്കുക",
     entrySavedMsg: "കണക്ക് സേവ് ചെയ്തു!",
     correctionAppliedLabel: "തിരുത്തിയത്",
@@ -1867,6 +1877,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     welcomeChangeLang: "Change Language",
     speakBalanceBtn: "Listen",
     quickDayBtn: "Today's Attendance",
+    quickDayDoneBtn: 'Attendance marked today',
     undoBtn: "Undo",
     entrySavedMsg: "Saved to ShramVani ledger!",
     correctionAppliedLabel: "Corrected",

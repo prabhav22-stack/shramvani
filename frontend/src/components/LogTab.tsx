@@ -62,6 +62,7 @@ interface LogTabProps {
   demoRole?: DemoRole;
   hearingLocale?: string;
   isProcessing?: boolean;
+  todayAttendanceKeys: string[];
   confirmedText?: string;
   interimText?: string;
   silenceRemainingMs?: number;
@@ -105,6 +106,7 @@ export const LogTab: React.FC<LogTabProps> = ({
   demoRole = null,
   hearingLocale = "en-IN",
   isProcessing = false,
+  todayAttendanceKeys,
   confirmedText = "",
   interimText = "",
   silenceRemainingMs = 3000,
@@ -1273,6 +1275,9 @@ export const LogTab: React.FC<LogTabProps> = ({
                   const active = selectedFilterCardId === card.id;
                   const tradeMeta = getTradeMeta(card.trade, language);
                   const pendingAmt = duesByCardId.get(card.id) ?? 0;
+                  const attendanceDone = todayAttendanceKeys.includes(
+                    `${card.client_name.trim().toLocaleLowerCase()}|${card.trade.trim().toLocaleLowerCase()}`
+                  );
                   const payoutText = formatPayoutMeta(card.payout_cycle, card.leave_rule, language);
 
                   return (
@@ -1345,16 +1350,16 @@ export const LogTab: React.FC<LogTabProps> = ({
                           </button>
                           <button
                             type="button"
-                            disabled={isProcessing}
-                            title={t.quickDayBtn}
-                            aria-label={t.quickDayBtn}
+                            disabled={isProcessing || attendanceDone}
+                            title={attendanceDone ? t.quickDayDoneBtn : t.quickDayBtn}
+                            aria-label={attendanceDone ? t.quickDayDoneBtn : t.quickDayBtn}
                             onClick={(e) => {
                               e.stopPropagation();
-                              onQuickLogDay(card);
+                              if (!attendanceDone) onQuickLogDay(card);
                             }}
-                            className="px-2 py-0.5 rounded-full bg-[#F0FDF4] border border-[#BBF7D0] text-[#16A34A] text-[10px] font-bold whitespace-nowrap disabled:opacity-50"
+                            className="px-2 py-0.5 rounded-full bg-[#F0FDF4] border border-[#BBF7D0] text-[#15803D] text-[10px] font-bold whitespace-nowrap disabled:opacity-70"
                           >
-                            {t.quickDayBtn}
+                            {attendanceDone ? t.quickDayDoneBtn : t.quickDayBtn}
                           </button>
                           <button
                             type="button"
