@@ -41,6 +41,7 @@ const LS_MUTED_KEY = "shramvani_audio_muted";
 const LS_DATA_CACHE_KEY = "shramvani_offline_data_cache";
 const LS_TODAY_ATTENDANCE_KEY = "shramvani_today_attendance";
 const LS_ACCOUNT_INITIALIZED_KEY = "shramvani_account_initialized";
+const LS_ACCOUNT_DATA_MODE_KEY = "shramvani_account_data_mode";
 const SS_WELCOMED_KEY = "shramvani_session_welcomed";
 const LS_TUTORIAL_DONE_KEY = "shramvani_tutorial_done";
 
@@ -363,6 +364,30 @@ export default function App() {
         api.getProfile().catch(() => null),
       ]);
       if (resetGeneration !== dataResetGenerationRef.current) return;
+      const accountDataMode = safeLocalGet(LS_ACCOUNT_DATA_MODE_KEY);
+      const legacyEmptyStart = accountDataMode === null &&
+        safeLocalGet(LS_ACCOUNT_INITIALIZED_KEY) === "true" &&
+        safeLocalGet("shramvani_demo_data_mode") !== "true";
+      if (accountDataMode === "empty" || legacyEmptyStart) {
+        safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "empty");
+        const emptyAttendance = { date: getLocalDayKey(), keys: [] as string[] };
+        setHealth(h);
+        setWorkCards([]);
+        setLedgerEntries([]);
+        setDues(null);
+        setBankAlerts([]);
+        setOfflineQueue([]);
+        setTodayAttendance(emptyAttendance);
+        safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(emptyAttendance));
+        safeLocalSet(LS_OFFLINE_QUEUE_KEY, "[]");
+        safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
+          workCards: [],
+          ledgerEntries: [],
+          dues: null,
+          bankAlerts: [],
+        }));
+        return;
+      }
       // Vercel's temporary SQLite database can return an empty card list from
       // a different serverless instance. Keep the browser's known cards in
       // that case; explicit reset/undo flows update the cache before refresh.
@@ -511,6 +536,7 @@ export default function App() {
     async (items: LedgerItemDraft[], workCard?: WorkCardCreate | null) => {
       try {
         const res = await api.confirmLedger({ items, work_card: workCard || null });
+        safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "active");
         if (res.work_card) {
           setWorkCards((current) => [
             res.work_card!,
@@ -843,6 +869,7 @@ export default function App() {
     const freshAttendance = { date: getLocalDayKey(), keys: [] as string[] };
     setTodayAttendance(freshAttendance);
     safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(freshAttendance));
+    safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "empty");
     safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({ workCards: [], ledgerEntries: [], dues: null, bankAlerts: [] }));
   };
 
@@ -911,6 +938,7 @@ export default function App() {
       clearLocalDemoState();
       const seeded = await api.seedDemo();
       safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
+      safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "demo");
       safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
         workCards: seeded.work_cards,
         ledgerEntries: seeded.ledger_entries,
@@ -995,6 +1023,7 @@ export default function App() {
       });
       const attendanceEntry = result.entries[0];
       if (!attendanceEntry) throw new Error("Attendance was not returned by the server");
+      safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "active");
 
       // Apply the confirmed server response locally before doing another read.
       // On Vercel, a follow-up read can land on a different temporary SQLite instance.
@@ -1172,6 +1201,7 @@ export default function App() {
       try {
         const seeded = await api.seedDemo();
         safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
+        safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "demo");
         safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
           workCards: seeded.work_cards,
           ledgerEntries: seeded.ledger_entries,
@@ -1367,6 +1397,7 @@ export default function App() {
         await api.clearDemo();
       }
       safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
+      safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, nextMode ? "demo" : "empty");
       await resetWorkerNameForDemo();
       setDemoDataMode(nextMode);
       safeLocalSet("shramvani_demo_data_mode", String(nextMode));
@@ -1394,6 +1425,7 @@ export default function App() {
       await api.clearDemo();
       clearLocalDemoState();
       safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
+      safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "empty");
       await resetWorkerNameForDemo();
       setDemoDataMode(false);
       safeLocalSet("shramvani_demo_data_mode", "false");
