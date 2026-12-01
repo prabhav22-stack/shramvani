@@ -687,6 +687,9 @@ async def generate_tts(payload: TTSRequest) -> Response:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        logger.info("Neural TTS timed out for lang=%s", payload.language)
+        raise HTTPException(status_code=503, detail="Neural voice timed out; use the device voice instead") from exc
     except Exception as exc:
         logger.error("Neural TTS synthesis failed for lang=%s: %s", payload.language, exc)
         raise HTTPException(status_code=503, detail=f"Neural TTS unavailable: {exc}") from exc

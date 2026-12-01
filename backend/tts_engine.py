@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections import OrderedDict
@@ -11,6 +12,7 @@ logger = logging.getLogger("shramvani.tts")
 
 VoiceGender = Literal["female", "male"]
 VoiceSpeed = Literal["slow", "normal", "fast"]
+TTS_TIMEOUT_SECONDS = 10
 
 VOICE_PERSONAS: Dict[str, Dict[VoiceGender, str]] = {
     "hi": {"female": "hi-IN-SwaraNeural", "male": "hi-IN-MadhurNeural"},
@@ -153,7 +155,10 @@ async def synthesize_speech(
         return _TTS_CACHE[cache_key]
 
     try:
-        audio = await _run_edge_tts(cleaned, voice, rate, pitch)
+        audio = await asyncio.wait_for(
+            _run_edge_tts(cleaned, voice, rate, pitch),
+            timeout=TTS_TIMEOUT_SECONDS,
+        )
     except Exception as exc:
         logger.error(
             "edge-tts synthesis failed for voice=%s lang=%s gender=%s speed=%s: %s",

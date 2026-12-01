@@ -25,9 +25,10 @@ DB_PATH = _default_db_path()
 def get_connection(db_path: str | None = None) -> sqlite3.Connection:
     """Create a SQLite connection with row factory and foreign keys enabled."""
     target = db_path or DB_PATH
-    conn = sqlite3.connect(target, check_same_thread=False)
+    conn = sqlite3.connect(target, timeout=10.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 10000;")
     return conn
 
 

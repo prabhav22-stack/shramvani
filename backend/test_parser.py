@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -195,6 +197,33 @@ def test_db_init_and_reset(tmp_path):
     with database.db_session(db_file) as conn:
         assert conn.execute("SELECT COUNT(*) FROM work_cards").fetchone()[0] == 6
         assert conn.execute("SELECT COUNT(*) FROM ledger_entries").fetchone()[0] == 23
+
+
+def test_vercel_database_path_and_import_cold_start(monkeypatch, tmp_path):
+    monkeypatch.delenv("SHRAMVANI_DB_PATH", raising=False)
+    monkeypatch.setenv("VERCEL", "1")
+    assert database._default_db_path() == "/tmp/shramvani.db"
+    monkeypatch.setenv("SHRAMVANI_DB_PATH", str(tmp_path / "explicit.db"))
+    assert database._default_db_path() == str(tmp_path / "explicit.db")
+
+    cold_db = tmp_path / "import-cold-start.db"
+    child_env = os.environ.copy()
+    child_env.pop("GEMINI_API_KEY", None)
+    child_env.pop("GROQ_API_KEY", None)
+    child_env.pop("OPENAI_API_KEY", None)
+    child_env.pop("ANTHROPIC_API_KEY", None)
+    child_env["SHRAMVANI_DB_PATH"] = str(cold_db)
+    child_env["PYTHONPATH"] = str(BACKEND_DIR)
+    result = subprocess.run(
+        [sys.executable, "-c", "import main; assert main.health_check().engine == 'local'; assert main.list_work_cards() == []"],
+        cwd=BACKEND_DIR,
+        env=child_env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_tts_preprocessor():
@@ -522,6 +551,12 @@ def test_all_five_scam_families_and_non_bank_guard():
     # 3. KYC / SIM / Electricity block + short link
     s3 = analyze_bank_sms("Alert: Your SBI KYC expired and SIM card will be blocked tonight. Update bit.ly/kyc-now", "en", [])
     assert s3["is_scam"] is True and s3["category"] == "scam"
+    judge_kyc = analyze_bank_sms(
+        "Your SIM and bank account will be blocked today. Complete KYC now at https://kyc-update.example and enter your account number and OTP.",
+        "en",
+        [],
+    )
+    assert judge_kyc["is_scam"] is True and judge_kyc["category"] == "scam"
 
     # 4. Remote screen-sharing app scam
     s4 = analyze_bank_sms("Download AnyDesk QuickSupport and share 9 digit code for bank refund Rs 3000", "hinglish", [])
@@ -722,6 +757,68 @@ def test_judge_demo_scenarios_parse_intended_outcomes(sample_cards):
     assert len(unnamed.candidates) == len(sample_cards)
 
 
+def test_all_20_demo_scenarios_backend_smoke(monkeypatch, tmp_path):
+    import database as database_module
+    import main
+
+    monkeypatch.setattr(database_module, "DB_PATH", str(tmp_path / "scenario-smoke.db"))
+    database_module.init_db()
+    main.demo_seed()
+    cards = main._fetch_work_cards()
+    dues = main._compute_dues()
+    dues_by_card = {client.card_id: client for client in dues.clients}
+
+    source = (BACKEND_DIR.parent / "frontend" / "src" / "components" / "DemoDrawer.tsx").read_text(encoding="utf-8")
+    scenarios = []
+    for line in source.splitlines():
+        if 'id: "' not in line or 'step:' not in line:
+            continue
+        values = dict(re.findall(r'(id|targetTab|type|transcript): "([^"]*)"', line))
+        if {"id", "targetTab", "type", "transcript"}.issubset(values):
+            scenarios.append(values)
+    assert len(scenarios) == 20
+
+    expected_voice = {
+        "add_new_client": ("parsed", "create_work_card"),
+        "new_card": ("parsed", "create_work_card"),
+        "multi_intent": ("parsed", "daily_log"),
+        "disambiguation": ("needs_disambiguation", "daily_log"),
+        "settlement": ("settlement", "settlement_request"),
+        "payment": ("parsed", "daily_log"),
+        "yesterday": ("parsed", "daily_log"),
+        "balance": ("query", "query"),
+        "missing_client": ("needs_disambiguation", "daily_log"),
+        "attendance_full": ("needs_disambiguation", "daily_log"),
+        "attendance_half": ("needs_disambiguation", "daily_log"),
+        "offline_queue": ("parsed", "daily_log"),
+    }
+    expected_bank = {
+        "scam_shield": "scam",
+        "bank_charge": "charge",
+        "wrong_refund": "scam",
+        "kyc_scam": "scam",
+        "remote_access_scam": "scam",
+        "fake_fee_scam": "scam",
+    }
+    for scenario in scenarios:
+        sid = scenario["id"]
+        if scenario["type"] in ("voice", "offline_queue"):
+            parsed = parse_voice_command(
+                scenario["transcript"], "hinglish", cards,
+                dues_by_card=dues_by_card, today_earnings=0,
+            )
+            assert (parsed.status, parsed.intent) == expected_voice[sid], sid
+        elif scenario["type"] == "bank_sms":
+            analyzed = analyze_bank_sms(scenario["transcript"], "en", dues.clients)
+            assert analyzed["category"] == expected_bank[sid], sid
+        elif scenario["type"] == "passbook":
+            assert len(cards) == 6 and len(main.list_ledger()) == 23
+        else:
+            # Screenshot upload has no server-side sample image; this verifies
+            # its target tab and upload scenario remain wired in the drawer.
+            assert scenario["type"] == "bank_upload" and scenario["targetTab"] == "bank"
+
+
 def test_parser_fuzz_inputs_and_unknown_language_never_raise():
     cases = ["", "   ", "...", "🎉🔥", "0", "-500", "a", "x" * 2000]
     for text in cases:
@@ -744,7 +841,13 @@ def test_empty_database_api_safety_seed_clear_and_idempotency(monkeypatch, tmp_p
     from fastapi import HTTPException
     import database as database_module
     import main
-    from models import LedgerConfirmRequest, LedgerItemDraft, MarkPaidRequest
+    from models import (
+        LedgerConfirmRequest,
+        LedgerItemDraft,
+        LedgerUndoRequest,
+        MarkPaidRequest,
+        WorkCardCreate,
+    )
 
     isolated_db = tmp_path / "api-edge-cases.db"
     monkeypatch.setattr(database_module, "DB_PATH", str(isolated_db))
@@ -752,9 +855,57 @@ def test_empty_database_api_safety_seed_clear_and_idempotency(monkeypatch, tmp_p
     assert main.list_work_cards() == []
     assert main.list_ledger() == []
 
+    # A serverless cold start may leave the browser holding a card snapshot
+    # whose ID is absent from this SQLite instance. Attendance must recover it
+    # atomically, update the balance, and remain exactly undoable.
+    recovered = main.confirm_ledger(LedgerConfirmRequest(
+        items=[LedgerItemDraft(
+            card_id=999,
+            client_name="Cold Start Client",
+            entry_type="earning",
+            amount=650,
+            days=1,
+            note="Attendance marked · full day",
+        )],
+        recover_missing_card=WorkCardCreate(
+            client_name="Cold Start Client",
+            trade="Painting",
+            daily_rate=650,
+            leave_rule="None",
+            payout_cycle="Weekly",
+            phone="",
+        ),
+    ))
+    recovered_card = recovered["work_card"]
+    recovered_entry = recovered["entries"][0]
+    assert recovered_card.id == recovered_entry.card_id
+    assert main._compute_dues().clients[0].net_pending == 650
+    main.undo_ledger(LedgerUndoRequest(
+        entry_ids=[recovered_entry.id], card_id_created=recovered_card.id
+    ))
+    assert main.list_work_cards() == []
+    assert main.list_ledger() == []
+
     main.demo_seed()
     seed_counts = (len(main.list_work_cards()), len(main.list_ledger()), len(main.list_bank_alerts()))
     assert seed_counts[:2] == (6, 23)
+    seeded_dues = main._compute_dues()
+    ramesh_due = next(due for due in seeded_dues.clients if due.client_name == "Ramesh ji")
+    credit = analyze_bank_sms(
+        "Rs. 630.00 credited to your A/c via UPI/CR from Ramesh",
+        "en",
+        seeded_dues.clients,
+    )
+    assert credit["category"] == "credit"
+    assert credit["matched_card_id"] == ramesh_due.card_id
+    before_due = ramesh_due.net_pending
+    main.mark_due_paid(ramesh_due.card_id, MarkPaidRequest(amount=630))
+    after_due = next(
+        due.net_pending for due in main._compute_dues().clients
+        if due.card_id == ramesh_due.card_id
+    )
+    assert round(before_due - after_due, 2) == 630
+
     main.demo_seed()
     assert (len(main.list_work_cards()), len(main.list_ledger()), len(main.list_bank_alerts())) == seed_counts
 
@@ -830,3 +981,86 @@ def test_true_gibberish_still_noise_retry(sample_cards):
     for junk in ("", "   ", "uhh umm hmm", "hello"):
         res = parse_voice_command(junk, "hinglish", sample_cards)
         assert res.status == "noise_retry"
+
+
+def test_native_script_half_day_attendance_all_supported_languages(sample_cards):
+    cases = {
+        "hinglish": "Ramesh ji ke yahan aadha din kaam",
+        "hi": "रमेश जी के यहां आधा दिन काम",
+        "ta": "ரமேஷ் இன்று அரை நாள் வேலை",
+        "te": "రమేష్ ఈరోజు సగం రోజు పని",
+        "mr": "रमेश आज अर्धा दिवस काम",
+        "kn": "ರಮೇಶ್ ಇಂದು ಅರ್ಧ ದಿನ ಕೆಲಸ",
+        "bn": "রমেশ আজ অর্ধেক দিন কাজ",
+        "gu": "રમેશ આજે અડધો દિવસ કામ",
+        "ml": "രമേഷ് ഇന്ന് അര ദിവസം ജോലി",
+        "en": "Ramesh worked half day today",
+    }
+    for language, transcript in cases.items():
+        result = parse_voice_command(transcript, language, sample_cards)
+        assert result.status == "parsed", (language, result.status, result.normalized_transcript)
+        assert result.intent == "daily_log", (language, result.intent)
+        assert result.matched_card and result.matched_card.client_name == "Ramesh ji"
+        assert len(result.items) == 1
+        assert result.items[0].entry_type == "earning"
+        assert result.items[0].days == 0.5
+        assert result.items[0].amount == 325.0
+
+
+def test_database_busy_timeout_is_explicit(tmp_path):
+    conn = database.get_connection(str(tmp_path / "busy-timeout.db"))
+    try:
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 10000
+    finally:
+        conn.close()
+
+
+def test_parallel_ledger_writes_wait_for_sqlite_lock(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    db_file = str(tmp_path / "parallel-writes.db")
+    database.init_db(db_file)
+    with database.db_session(db_file) as conn:
+        conn.execute(
+            "INSERT INTO work_cards (client_name, trade, daily_rate) VALUES ('Concurrent', 'Painting', 650)"
+        )
+
+    def insert_entry(_index: int) -> None:
+        with database.db_session(db_file) as conn:
+            conn.execute(
+                "INSERT INTO ledger_entries (card_id, entry_type, amount, days) VALUES (1, 'earning', 650, 1)"
+            )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(insert_entry, range(64)))
+    with database.db_session(db_file) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM ledger_entries").fetchone()[0] == 64
+
+
+def test_tts_timeout_returns_clean_service_unavailable(monkeypatch):
+    import main
+    from fastapi import HTTPException
+    from models import TTSRequest
+
+    async def timed_out(**_kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(main, "synthesize_speech", timed_out)
+    with pytest.raises(HTTPException) as result:
+        main.generate_tts(TTSRequest(text="Hello", language="en")).send(None)
+    assert result.value.status_code == 503
+    assert "device voice" in result.value.detail
+
+
+def test_edge_tts_is_bounded_by_timeout(monkeypatch):
+    import tts_engine
+
+    async def timeout_immediately(awaitable, *, timeout):
+        assert timeout == 0.001
+        awaitable.close()
+        raise TimeoutError
+
+    monkeypatch.setattr(tts_engine.asyncio, "wait_for", timeout_immediately)
+    monkeypatch.setattr(tts_engine, "TTS_TIMEOUT_SECONDS", 0.001)
+    with pytest.raises(TimeoutError):
+        tts_engine.synthesize_speech("slow test phrase", language="en").send(None)

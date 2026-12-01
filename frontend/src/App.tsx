@@ -70,6 +70,16 @@ function getAttendanceClientKey(card: Pick<WorkCard, "client_name" | "trade">): 
   return `${card.client_name.trim().toLocaleLowerCase()}|${card.trade.trim().toLocaleLowerCase()}`;
 }
 
+function getAttendanceKeysFromEntries(entries: LedgerEntry[], today: string): string[] {
+  return Array.from(new Set(entries
+    .filter((entry) =>
+      entry.entry_type === "earning" &&
+      entry.note === "Attendance marked · full day" &&
+      isLocalDateToday(entry.created_at, today)
+    )
+    .map((entry) => getAttendanceClientKey(entry))));
+}
+
 function isLocalDateToday(value: string, today: string): boolean {
   const normalized = value.includes("T") ? value : value.replace(" ", "T");
   const parsed = new Date(normalized);
@@ -312,7 +322,7 @@ export default function App() {
   const [bankAlerts, setBankAlerts] = useState<BankAlert[]>(
     () => readOfflineDataCache()?.bankAlerts || []
   );
-  const [todayAttendance, setTodayAttendance] = useState(readTodayAttendance);
+  const [todayAttendance, setTodayAttendance] = useState(() => ({ date: getLocalDayKey(), keys: [] as string[] }));
 
   const [pendingParse, setPendingParse] = useState<VoiceParseResponse | null>(null);
   const [focusRepairSignal, setFocusRepairSignal] = useState(0);
@@ -414,6 +424,14 @@ export default function App() {
       setLedgerEntries(visibleLedgerEntries);
       setDues(visibleDues);
       setBankAlerts(visibleBankAlerts);
+      // Attendance completion is derived from the server-confirmed ledger, not
+      // a standalone local flag that can survive a Vercel /tmp database reset.
+      const serverAttendance = {
+        date: getLocalDayKey(),
+        keys: getAttendanceKeysFromEntries(le, getLocalDayKey()),
+      };
+      setTodayAttendance(serverAttendance);
+      safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(serverAttendance));
       try {
         safeLocalSet(
           LS_DATA_CACHE_KEY,
@@ -444,6 +462,16 @@ export default function App() {
         setLedgerEntries(cached.ledgerEntries);
         setDues(cached.dues);
         setBankAlerts(cached.bankAlerts);
+        const cachedAttendance = {
+          date: getLocalDayKey(),
+          keys: getAttendanceKeysFromEntries(cached.ledgerEntries, getLocalDayKey()),
+        };
+        setTodayAttendance(cachedAttendance);
+        safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(cachedAttendance));
+      } else {
+        const noAttendance = { date: getLocalDayKey(), keys: [] as string[] };
+        setTodayAttendance(noAttendance);
+        safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(noAttendance));
       }
       console.error("Failed to load ShramVani data:", err);
     }
@@ -535,7 +563,22 @@ export default function App() {
   const handleConfirmLedger = useCallback(
     async (items: LedgerItemDraft[], workCard?: WorkCardCreate | null) => {
       try {
-        const res = await api.confirmLedger({ items, work_card: workCard || null });
+        const referencedIds = Array.from(new Set(items.flatMap((item) => item.card_id === null ? [] : [item.card_id])));
+        const recoverCard = !workCard && referencedIds.length === 1
+          ? workCards.find((card) => card.id === referencedIds[0])
+          : undefined;
+        const res = await api.confirmLedger({
+          items,
+          work_card: workCard || null,
+          recover_missing_card: recoverCard ? {
+            client_name: recoverCard.client_name,
+            trade: recoverCard.trade,
+            daily_rate: recoverCard.daily_rate,
+            leave_rule: recoverCard.leave_rule,
+            payout_cycle: recoverCard.payout_cycle,
+            phone: recoverCard.phone,
+          } : null,
+        });
         safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "active");
         if (res.work_card) {
           setWorkCards((current) => [
@@ -579,7 +622,7 @@ export default function App() {
         return false;
       }
     },
-    [audioMuted, refreshData, showToast, t.entrySavedMsg, triggerSnapshotHighlight]
+    [audioMuted, refreshData, showToast, t.entrySavedMsg, triggerSnapshotHighlight, workCards]
   );
 
   const processTranscriptRef = useRef<

@@ -406,10 +406,10 @@ export function useVoice({
           voiceSpeed: "normal",
           urgent: options.urgent,
           muted,
-          // Demo turns should attempt the neural endpoint even if the main UI
-          // was temporarily marked offline. They never use browser TTS.
+          // Demo turns attempt neural TTS even if the main UI is temporarily
+          // marked offline, then use the same browser fallback as normal turns.
           offline: false,
-          browserFallback: false,
+          browserFallback: true,
           audioElement: audioElRef.current,
           onSourceResolved: setVoiceSource,
           onStart: () => {

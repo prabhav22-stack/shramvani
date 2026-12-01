@@ -30,6 +30,21 @@ INDIC_DIGITS = str.maketrans(
 
 # Longest-first Devanagari & regional phrase normalization for Chrome live-mic STT
 INDIC_PHRASE_MAP: List[Tuple[str, str]] = [
+    # Common native-script date and attendance phrases. Normalize these before
+    # transliteration so regional ASR variants reach the same intent rules.
+    ("அரை நாள்", "half day"),
+    ("இன்று", "aaj"),
+    ("సగం రోజు", "half day"),
+    ("ఈరోజు", "aaj"),
+    ("अर्धा दिवस", "half day"),
+    ("ಅರ್ಧ ದಿನ", "half day"),
+    ("ಇಂದು", "aaj"),
+    ("অর্ধেক দিন", "half day"),
+    ("আজ", "aaj"),
+    ("અડધો દિવસ", "half day"),
+    ("આજે", "aaj"),
+    ("അര ദിവസം", "half day"),
+    ("ഇന്ന്", "aaj"),
     ("शर्मा इलेक्ट्रॉनिक्स", "Sharma Electronics"),
     ("फ्लैट 302", "Flat 302"),
     ("रमेश जी", "Ramesh ji"),
@@ -1994,7 +2009,10 @@ def parse_voice_command(
     has_payment_verb = any(re.search(rf"\b{re.escape(k)}\b", lower) for k in PAYMENT_KEYWORDS)
     has_daily_log_cue = any(
         re.search(rf"\b{re.escape(k)}\b", lower)
-        for k in ("kharchi", "advance", "kharida", "bought", "spent", "full day", "half day", "din", "overtime", "ghante")
+        for k in (
+            "kharchi", "advance", "kharida", "bought", "spent", "full day", "half day",
+            "din", "overtime", "ghante", "velai", "pani", "kelsa", "kaj", "joli",
+        )
     ) or has_payment_verb
     if has_create_cue and not has_daily_log_cue:
         client_name = _extract_client_name_for_new_card(corrected)

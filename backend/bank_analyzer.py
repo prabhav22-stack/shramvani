@@ -27,7 +27,7 @@ WRONG_CREDIT_REFUND_PATTERNS = (
 
 KYC_LINK_URGENCY_PATTERNS = (
     r"(?:kyc[\s-]*verify|kyc\s+(?:update|pending|expired|suspend|block))",
-    r"(?:sim\s+(?:will\s+be\s+)?blocked|electricity\s+(?:will\s+be\s+)?(?:cut|disconnected)|power\s+disconnect|account\s+(?:will\s+be\s+)?blocked\s+tonight)",
+    r"(?:sim\s+(?:will\s+be\s+)?blocked|electricity\s+(?:will\s+be\s+)?(?:cut|disconnected)|power\s+disconnect|account\s+(?:will\s+be\s+)?blocked(?:\s+(?:today|tonight|soon))?)",
     r"(?:bit\.ly|tinyurl\.com|rb\.gy|t\.co|cutt\.ly|\.[a-z0-9-]+\.(?:xyz|top|tk|click|link))\b",
 )
 
