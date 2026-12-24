@@ -128,7 +128,7 @@ def _compute_dues() -> DuesResponse:
             )
         )
 
-    month_label = datetime.now().strftime("%B %Y")
+    month_label = "All time"
     passbook = IncomePassbookSummary(
         month_label=month_label,
         total_confirmed_earnings=round(total_confirmed_earnings, 2),

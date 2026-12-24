@@ -475,6 +475,7 @@ export function useVoice({
         }, windowMs);
       };
 
+      const priorSegments = confirmedBufferRef.current;
       recognition.onresult = (event: SpeechRecognitionEventLike) => {
         lastSpeechBurstRef.current = Date.now();
         let finalized = "";
@@ -488,7 +489,7 @@ export function useVoice({
 
           if (res.isFinal) {
             finalized = dedupeAppendWords(finalized, topHyp);
-            for (let a = 0; a < Math.min(5, res.length || 1); a++) {
+            for (let a = 0; a < 5; a++) {
               const altTxt = (res[a]?.transcript || topHyp).trim();
               rankBuckets[a].push(altTxt);
             }
@@ -499,13 +500,13 @@ export function useVoice({
 
         // Preserve any prior finalized text across locale switches within the same utterance
         const combinedFinal = finalized
-          ? dedupeAppendWords(confirmedBufferRef.current, finalized)
+          ? dedupeAppendWords(priorSegments, finalized)
           : confirmedBufferRef.current;
 
         // Build up to 5 full-utterance candidate hypotheses
         const uniqueAlts: string[] = [];
         for (let a = 0; a < 5; a++) {
-          let built = "";
+          let built = priorSegments;
           for (const seg of rankBuckets[a]) {
             built = dedupeAppendWords(built, seg);
           }
