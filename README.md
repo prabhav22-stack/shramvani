@@ -2,8 +2,6 @@
 
 **ShramVani** is a mobile-first, voice-first work ledger, wage settlement, and bank SMS protection app designed for India's blue-collar workforce (electricians, plumbers, painters, construction mistris, domestic helpers, drivers, and workshop karigars).
 
-Created by **Prabhav Shankar** for **India Runs on Voice**, the **Scaler × Wispr Flow** hackathon.
-
 It runs locally with **no AI API key required** (`docker compose up --build`), powered by a deterministic pan-Indian voice parser and SQLite. Neural speech synthesis uses `edge-tts` when internet is available and falls back to the device's browser voice when needed.
 
 ---
