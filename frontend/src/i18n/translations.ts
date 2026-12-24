@@ -166,6 +166,7 @@ export interface UIStrings {
   settledLabel: string;
   clearShort: string;
   viewBillAction: string;
+  downloadReceipt: string;
   printPassbook: string;
   autoMatchedLabel: string;
   askQuestionPlaceholder: string;
@@ -336,6 +337,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     settledLabel: "Saaf",
     clearShort: "Saaf",
     viewBillAction: "Bill / QR Bhejein",
+    downloadReceipt: "Receipt Download (.txt)",
     printPassbook: "Print",
     autoMatchedLabel: "Paise Aa Gaye! Auto-Matched",
     askQuestionPlaceholder: "Optional sawaal (e.g. Kya yeh safe hai?)",
@@ -513,6 +515,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     settledLabel: "साफ़",
     clearShort: "साफ़",
     viewBillAction: "बिल / QR भेजें",
+    downloadReceipt: "रसीद डाउनलोड (.txt)",
     printPassbook: "प्रिंट",
     autoMatchedLabel: "पैसे आ गए! मिलान हो गया",
     askQuestionPlaceholder: "कोई सवाल हो तो लिखें (वैकल्पिक)",
@@ -690,6 +693,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     settledLabel: "முடிந்தது",
     clearShort: "சரி",
     viewBillAction: "பில் / QR அனுப்பு",
+    downloadReceipt: "ரசீது பதிவிறக்கு",
     printPassbook: "அச்சிடு",
     autoMatchedLabel: "பணம் வந்தது! பொருந்தியது",
     askQuestionPlaceholder: "கேள்வி கேட்கவும் (விருப்பம்)",
@@ -861,6 +865,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     settledLabel: "క్లియర్",
     clearShort: "క్లియర్",
     viewBillAction: "బిల్ / QR పంపండి",
+    downloadReceipt: "రసీదు డౌన్‌లోడ్",
     printPassbook: "ప్రింట్",
     autoMatchedLabel: "డబ్బు వచ్చింది! సరిపోయింది",
     askQuestionPlaceholder: "ప్రశ్న అడగండి (ఐచ్ఛికం)",
@@ -1028,6 +1033,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     settledLabel: "पूर्ण",
     clearShort: "पूर्ण",
     viewBillAction: "बिल / QR पाठवा",
+    downloadReceipt: "पावती डाउनलोड",
     printPassbook: "प्रिंट",
     autoMatchedLabel: "पैसे आले! Auto-Matched",
     askQuestionPlaceholder: "प्रश्न विचारा (ऐच्छिक)",
@@ -1195,6 +1201,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     settledLabel: "ಚುಕ್ತಾ",
     clearShort: "ಸರಿ",
     viewBillAction: "ಬಿಲ್ / QR ಕಳುಹಿಸಿ",
+    downloadReceipt: "ರಸೀದಿ ಡೌನ್‌ಲೋಡ್",
     printPassbook: "ಪ್ರಿಂಟ್",
     autoMatchedLabel: "ಹಣ ಬಂದಿದೆ! ಹೊಂದಾಣಿಕೆಯಾಗಿದೆ",
     askQuestionPlaceholder: "ಪ್ರಶ್ನೆ ಕೇಳಿ (ಐಚ್ಛಿಕ)",
@@ -1362,6 +1369,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     settledLabel: "পরিষ্কার",
     clearShort: "পরিষ্কার",
     viewBillAction: "বিল / QR পাঠান",
+    downloadReceipt: "রসিদ ডাউনলোড",
     printPassbook: "প্রিন্ট",
     autoMatchedLabel: "টাকা এসেছে! ম্যাচ হয়েছে",
     askQuestionPlaceholder: "প্রশ্ন লিখুন (ঐচ্ছিক)",
@@ -1529,6 +1537,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     settledLabel: "ચોખ્ખો",
     clearShort: "સાફ",
     viewBillAction: "બિલ / QR મોકલો",
+    downloadReceipt: "રસીદ ડાઉનલોડ",
     printPassbook: "પ્રિન્ટ",
     autoMatchedLabel: "પૈસા આવ્યા! મેચ થયું",
     askQuestionPlaceholder: "પ્રશ્ન પૂછો (વૈકલ્પિક)",
@@ -1696,6 +1705,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     settledLabel: "തീർന്നു",
     clearShort: "തീർന്നു",
     viewBillAction: "ബിൽ / QR അയക്കുക",
+    downloadReceipt: "രസീത് ഡൗൺലോഡ്",
     printPassbook: "പ്രിന്റ്",
     autoMatchedLabel: "പണം വന്നു! മാച്ച് ചെയ്തു",
     askQuestionPlaceholder: "ചോദ്യം ചോദിക്കുക (ഐച്ഛികം)",
@@ -1863,6 +1873,7 @@ export const TRANSLATIONS: Record<LanguageCode, UIStrings> = {
     settledLabel: "Clear",
     clearShort: "Clear",
     viewBillAction: "Send Bill / QR",
+    downloadReceipt: "Download Receipt (.txt)",
     printPassbook: "Print",
     autoMatchedLabel: "Payment Received! Auto-Matched",
     askQuestionPlaceholder: "Ask a question (optional)",

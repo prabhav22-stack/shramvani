@@ -17,6 +17,7 @@ import { TRANSLATIONS } from "../i18n/translations";
 import { BankAlert, LanguageCode } from "../types";
 import { formatINR, formatRelativeDateTime } from "../utils/format";
 import {
+
   extractTextFromScreenshot,
   prewarmOcrWorker,
 } from "../utils/ocr";
@@ -26,11 +27,7 @@ interface BankTabProps {
   alerts: BankAlert[];
   isOffline?: boolean;
   onAnalyzeSms: (smsText: string, question?: string) => Promise<BankAlert>;
-  onAnalyzeImage: (payload: {
-    extracted_text?: string;
-    question?: string;
-  }) => Promise<BankAlert>;
-  onMarkPaidFromMatch: (cardId: number, amount: number, clientName: string) => Promise<void>;
+  onMarkPaidFromMatch: (cardId: number, amount: number, clientName: string, alertId:number) => Promise<void>;
   onSpeak: (text: string, opts?: { urgent?: boolean }) => void;
 }
 
@@ -60,7 +57,7 @@ export const BankTab: React.FC<BankTabProps> = ({
   alerts,
   isOffline = false,
   onAnalyzeSms,
-  onAnalyzeImage,
+
   onMarkPaidFromMatch,
   onSpeak,
 }) => {
@@ -68,8 +65,12 @@ export const BankTab: React.FC<BankTabProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [progress,setProgress]=useState(0);
   const [checking, setChecking] = useState(false);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [message,setMessage]=useState("");
+  const [search,setSearch]=useState("");
+  const [paying,setPaying]=useState(false);
   const [question, setQuestion] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
   const [rukoModalAlert, setRukoModalAlert] = useState<BankAlert | null>(null);
@@ -81,7 +82,7 @@ export const BankTab: React.FC<BankTabProps> = ({
   const [editingAlertDraft, setEditingAlertDraft] = useState("");
 
   useEffect(() => {
-    prewarmOcrWorker().catch(() => {});
+    if(!isOffline) prewarmOcrWorker().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -114,13 +115,19 @@ export const BankTab: React.FC<BankTabProps> = ({
         setRukoModalAlert(alert);
       }
       setQuestion("");
+      if(target===message.trim() && alert.id) setMessage("");
+    } catch {
+      setNoticeMsg("Could not check the message. Please try again.");
     } finally {
       setAnalyzing(false);
     }
   };
 
   const processScreenshotFile = async (file: File) => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (!file.type.startsWith("image/") || file.size > 10*1024*1024) {
+      setNoticeMsg("Choose an image smaller than 10 MB.");
+      return;
+    }
     const objUrl = URL.createObjectURL(file);
     setPreviewUrl(objUrl);
 
@@ -137,16 +144,13 @@ export const BankTab: React.FC<BankTabProps> = ({
     setNoticeMsg(null);
     setChecking(true);
     try {
-      const { text, confidence } = await extractTextFromScreenshot(file);
+      const {text,confidence}=await extractTextFromScreenshot(file,setProgress);
       if (confidence < 35 || text.trim().length < 12) {
         setNoticeMsg(t.ocrRetryMsg);
         onSpeak(t.ocrRetryMsg);
         return;
       }
-      const alert = await onAnalyzeImage({
-        extracted_text: text,
-        question: question.trim() || undefined,
-      });
+      const alert = await onAnalyzeSms(text,question.trim()||undefined);
       if (alert.category === "not_bank" || alert.category === "unreadable") {
         setNoticeMsg(alert.plain_summary);
       }
@@ -323,14 +327,15 @@ export const BankTab: React.FC<BankTabProps> = ({
 
               <button
                 type="button"
-                disabled={effectiveAmt <= 0}
-                onClick={() =>
-                  onMarkPaidFromMatch(
+                disabled={paying || effectiveAmt <= 0 || effectiveAmt > (latestMatchedCredit.matched_pending_amount||0)}
+                onClick={async () => {
+                  setPaying(true);
+                  try {await onMarkPaidFromMatch(
                     latestMatchedCredit.matched_card_id!,
                     effectiveAmt,
-                    latestMatchedCredit.matched_client_name || "Client"
-                  )
-                }
+                    latestMatchedCredit.matched_client_name || "Client",latestMatchedCredit.id
+                  )} catch {setNoticeMsg("Check the current balance and try again.")} finally {setPaying(false)}
+                }}
                 className="w-full h-11 px-4 rounded-[12px] bg-[#16A34A] hover:bg-[#15803D] disabled:bg-slate-300 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
               >
                 <CheckCircle2 className="w-4 h-4" />
@@ -343,19 +348,11 @@ export const BankTab: React.FC<BankTabProps> = ({
           );
         })()}
 
-      {/* Screenshot upload card with plain-language instructions. */}
+      {/* 4. Clean Zero-Jargon Screenshot Upload Card (NO Paste SMS / OCR / Drag / Ctrl+V jargon) */}
       <div
         data-tour="bank-upload"
         className="rounded-[16px] bg-white border border-[#E2E8F0] p-4 space-y-3"
       >
-        <div
-          role="note"
-          className="flex items-start gap-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 text-xs leading-relaxed text-[#92400E]"
-        >
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
-          <p className="font-semibold">{t.bankAnalysisDisclaimer}</p>
-        </div>
-
         <input
           ref={fileInputRef}
           type="file"
@@ -388,7 +385,7 @@ export const BankTab: React.FC<BankTabProps> = ({
                 <div className="space-y-1.5">
                   <div className="text-xs font-bold text-[#1D4ED8]">{t.ocrScanningText}</div>
                   <div className="h-1.5 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
-                    <div className="h-full w-2/3 bg-[#1D4ED8] animate-pulse rounded-full" />
+                    <div className="h-full bg-[#1D4ED8] rounded-full" style={{width:progress+"%"}} />
                   </div>
                 </div>
               ) : (
@@ -426,7 +423,12 @@ export const BankTab: React.FC<BankTabProps> = ({
           className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white px-3 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
         />
 
-        {/* 3 Clean 1-Tap Sample Alert Cards */}
+        <form className="space-y-2" onSubmit={e=>{e.preventDefault();void handleAnalyzeText(message)}}>
+          <textarea required className="find w-full text-sm" rows={3} maxLength={4000} value={message}
+            onChange={e=>setMessage(e.target.value)} placeholder="Paste a bank SMS or UPI message…"/>
+          <div className="line"><small className="text-slate-500">Checked messages are saved in history.</small>
+            <button disabled={analyzing||checking||!message.trim()} className="primary shrink-0">{analyzing?"…":"Check SMS"}</button></div>
+        </form>
         <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
           <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
             {t.ocrSampleHeading}
@@ -456,7 +458,8 @@ export const BankTab: React.FC<BankTabProps> = ({
 
       {/* 5. Plain-Language Alert History */}
       <div className="space-y-2.5">
-        {alerts.map((alert) => {
+        {alerts.length>0 && <input className="find w-full text-sm" type="search" placeholder="Search alerts…" value={search} onChange={e=>setSearch(e.target.value)}/>}
+        {alerts.filter(a=>[a.raw_text,a.plain_summary,a.category,a.amount].join(" ").toLowerCase().includes(search.trim().toLowerCase())).map((alert) => {
           const isExpanded = Boolean(expandedSmsIds[alert.id]);
           const { dateGroup, timeLabel } = formatRelativeDateTime(alert.created_at, language);
 

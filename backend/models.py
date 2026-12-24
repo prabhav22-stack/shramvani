@@ -4,13 +4,17 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
-class WorkCardCreate(BaseModel):
+class WorkCardDraft(BaseModel):
     client_name: str = Field(..., min_length=1, max_length=120)
     trade: str = Field(default="General Work", max_length=80)
-    daily_rate: float = Field(..., gt=0)
+    daily_rate: float = Field(..., ge=0, allow_inf_nan=False)
     leave_rule: str = Field(default="None", max_length=120)
     payout_cycle: str = Field(default="Weekly", max_length=80)
     phone: str = Field(default="", max_length=32)
+
+
+class WorkCardCreate(WorkCardDraft):
+    daily_rate: float = Field(..., gt=0, allow_inf_nan=False)
 
 
 class WorkCardOut(BaseModel):
@@ -28,11 +32,12 @@ class LedgerItemDraft(BaseModel):
     card_id: Optional[int] = None
     client_name: Optional[str] = None
     entry_type: Literal["earning", "advance", "parts", "payment"]
-    amount: float = Field(..., ge=0)
+    amount: float = Field(..., ge=0, allow_inf_nan=False)
     days: Optional[float] = None
     note: str = ""
     status: Literal["confirmed", "paid"] = "confirmed"
     uncertain: bool = False
+    work_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class LedgerConfirmRequest(BaseModel):
@@ -55,7 +60,7 @@ class LedgerEntryOut(BaseModel):
 
 
 class VoiceParseRequest(BaseModel):
-    transcript: str
+    transcript: str = Field(max_length=2000)
     alternatives: Optional[List[str]] = None
     language: str = "hinglish"
     active_tab: str = "log"
@@ -120,7 +125,7 @@ class VoiceParseResponse(BaseModel):
     card_id: Optional[int] = None
     query_amount: Optional[float] = None
     summary_text: Optional[str] = None
-    work_card_draft: Optional[WorkCardCreate] = None
+    work_card_draft: Optional[WorkCardDraft] = None
     items: List[LedgerItemDraft] = Field(default_factory=list)
     candidates: List[DisambiguationCandidate] = Field(default_factory=list)
     matched_card: Optional[WorkCardOut] = None
@@ -150,6 +155,7 @@ class LedgerUndoRequest(BaseModel):
 
 
 class MarkPaidRequest(BaseModel):
+    alert_id: Optional[int] = None
     amount: Optional[float] = None
     note: Optional[str] = None
 

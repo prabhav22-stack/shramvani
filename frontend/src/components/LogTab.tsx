@@ -1,6 +1,7 @@
+import {today} from "./ManualEntry";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDownLeft,
+  ArrowDownLeft, Search, Download, Plus, Banknote, CalendarPlus, ListFilter,
   ArrowRight,
   ArrowUpRight,
   Briefcase,
@@ -14,7 +15,6 @@ import {
   IndianRupee,
   Mic,
   MicOff,
-  MousePointer2,
   PlusCircle,
   RefreshCw,
   RotateCcw,
@@ -34,6 +34,7 @@ import {
   MicState,
   OfflineQueuedTranscript,
   TabId,
+  VoiceGender,
   VoiceParseResponse,
   WorkCard,
   WorkCardCreate,
@@ -51,7 +52,9 @@ import { DemoRole } from "../hooks/useVoice";
 import { TradeIcon } from "../utils/tradeIcons";
 
 interface LogTabProps {
+  addClient:()=>void;
   language: LanguageCode;
+  voiceGender?: VoiceGender;
   workCards: WorkCard[];
   ledgerEntries: LedgerEntry[];
   dues: DuesResponse | null;
@@ -62,7 +65,6 @@ interface LogTabProps {
   demoRole?: DemoRole;
   hearingLocale?: string;
   isProcessing?: boolean;
-  todayAttendanceKeys: string[];
   confirmedText?: string;
   interimText?: string;
   silenceRemainingMs?: number;
@@ -71,10 +73,9 @@ interface LogTabProps {
   audioCoachingHint?: AudioCoachingHint;
   highlightSnapshot?: boolean;
   focusRepairSignal?: number;
-  promptSuggestionsSignal?: number;
-  demoConfirmAnimating?: boolean;
+  forceViewMode?: "assistant" | "worklog" | null;
   onQuickLogDay: (card: WorkCard) => void;
-  onConfirm: (items: LedgerItemDraft[], workCard?: WorkCardCreate | null) => Promise<boolean | void>;
+  onConfirm: (items: LedgerItemDraft[], workCard?: WorkCardCreate | null) => Promise<void>;
   onDismissPending: () => void;
   onSelectQueryCandidate?: (cardId: number, clientName: string, amount: number) => void;
   onOpenDueClient?: (cardId: number) => void;
@@ -94,8 +95,9 @@ interface LogTabProps {
 const WAVE_DELAYS = [0, 0.15, 0.3, 0.08, 0.4, 0.22, 0.1, 0.35, 0.18];
 const REPAIR_CHIPS = [-100, 100, 500];
 
-export const LogTab: React.FC<LogTabProps> = ({
+export const LogTab: React.FC<LogTabProps> = ({ addClient,
   language,
+  voiceGender = "female",
   workCards,
   ledgerEntries,
   dues,
@@ -106,7 +108,6 @@ export const LogTab: React.FC<LogTabProps> = ({
   demoRole = null,
   hearingLocale = "en-IN",
   isProcessing = false,
-  todayAttendanceKeys,
   confirmedText = "",
   interimText = "",
   silenceRemainingMs = 3000,
@@ -115,8 +116,7 @@ export const LogTab: React.FC<LogTabProps> = ({
   audioCoachingHint = null,
   highlightSnapshot = false,
   focusRepairSignal = 0,
-  promptSuggestionsSignal = 0,
-  demoConfirmAnimating = false,
+  forceViewMode = null,
   onQuickLogDay,
   onConfirm,
   onDismissPending,
@@ -135,8 +135,13 @@ export const LogTab: React.FC<LogTabProps> = ({
   onNavigateTab,
 }) => {
   const t = TRANSLATIONS[language];
-  const [activeLogSection, setActiveLogSection] = useState<"workCards" | "dailyLogs">("workCards");
-  const [showQuickPromptSuggestions, setShowQuickPromptSuggestions] = useState(false);
+  const en = language==="en";
+  const [search,setSearch]=useState("");
+  const [kind,setKind]=useState("");
+  const [limit,setLimit]=useState(10);
+  const [filters,setFilters]=useState(false);
+  const [month,setMonth]=useState("");
+  const labels = {earning:t.badgeEarned,advance:t.badgeAdvance,parts:t.badgeParts,payment:t.amountHintPaid};
   const [selectedFilterCardId, setSelectedFilterCardId] = useState<number | null>(null);
   const [selectedLedgerEntry, setSelectedLedgerEntry] = useState<LedgerEntry | null>(null);
   const [confirmDeleteStep, setConfirmDeleteStep] = useState(false);
@@ -148,17 +153,6 @@ export const LogTab: React.FC<LogTabProps> = ({
   const [quoteInput, setQuoteInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const repairContainerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (promptSuggestionsSignal <= 0) return;
-    setShowQuickPromptSuggestions(true);
-    const timer = window.setTimeout(() => setShowQuickPromptSuggestions(false), 6500);
-    return () => window.clearTimeout(timer);
-  }, [promptSuggestionsSignal]);
-
-  useEffect(() => {
-    if (micState === "processing") setShowQuickPromptSuggestions(false);
-  }, [micState]);
 
   useEffect(() => {
     if (focusRepairSignal > 0 && pendingParse?.status === "parsed") {
@@ -190,49 +184,21 @@ export const LogTab: React.FC<LogTabProps> = ({
     return map;
   }, [dues]);
 
-  const totals = useMemo(() => {
-    if (!dues) {
-      return { pending: 0, earned: 0, parts: 0, advances: 0 };
-    }
-    return dues.clients.reduce(
-      (acc, c) => {
-        acc.pending += Math.max(0, c.net_pending);
-        acc.earned += c.total_earnings;
-        acc.parts += c.total_parts;
-        acc.advances += c.total_advances;
-        return acc;
-      },
-      { pending: 0, earned: 0, parts: 0, advances: 0 }
-    );
-  }, [dues]);
-
-  const handleSpeakBalance = () => {
-    const intro = "मैंने आपका कुल हिसाब जोड़ लिया है।";
-    const msg =
-      language === "hi" || language === "hinglish"
-        ? `${intro} कुल बकाया ₹${Math.round(totals.pending)} लेना है। इसमें ₹${Math.round(
-            totals.earned
-          )} की कमाई, ₹${Math.round(totals.parts)} का सामान, और ₹${Math.round(
-            totals.advances
-          )} की खर्ची शामिल है।`
-        : `Your total pending balance is ₹${Math.round(
-            totals.pending
-          )}, with ₹${Math.round(totals.earned)} earned, ₹${Math.round(
-            totals.parts
-          )} in parts, minus ₹${Math.round(totals.advances)} advance.`;
-    onSpeak(msg);
-  };
-
   const handleSelectCandidate = (candidateCardId: number) => {
     if (!pendingParse) return;
     const candidate = pendingParse.candidates.find((c) => c.card_id === candidateCardId);
     if (!candidate) return;
+    if (pendingParse.intent === "settlement_request") {
+      onDismissPending();
+      onOpenDueClient?.(candidateCardId);
+      return;
+    }
     if (pendingParse.intent === "query" && onSelectQueryCandidate) {
       onSelectQueryCandidate(candidate.card_id, candidate.client_name, candidate.net_balance_preview);
       return;
     }
     setDraftItems(candidate.items.map((i) => ({ ...i })));
-    setEditingDraft(false);
+    setEditingDraft(candidate.items.some(i=>i.uncertain));
     onSpeak(
       `${candidate.client_name}. Net ₹${Math.round(candidate.net_balance_preview)}. ${t.pleaseConfirmTitle}?`
     );
@@ -259,7 +225,7 @@ export const LogTab: React.FC<LogTabProps> = ({
         i === idx
           ? {
               ...item,
-              amount: Math.max(0, Math.round((item.amount || 0) + delta)),
+              amount: Math.max(0, Number((item.amount + delta).toFixed(2))),
               uncertain: false,
             }
           : item
@@ -274,8 +240,8 @@ export const LogTab: React.FC<LogTabProps> = ({
     setDraftItems((prev) =>
       prev.map((item) => {
         const updatedAmt =
-          item.entry_type === "earning" && item.days && card.daily_rate > 0
-            ? Math.round(item.days * card.daily_rate)
+          item.entry_type === "earning" && item.days && !item.amount && card.daily_rate > 0
+            ? Number((item.days * card.daily_rate).toFixed(2))
             : item.amount;
         return {
           ...item,
@@ -300,7 +266,7 @@ export const LogTab: React.FC<LogTabProps> = ({
       prev.map((item, i) => {
         if (i !== idx) return item;
         const nextType = order[(order.indexOf(item.entry_type) + 1) % order.length];
-        return { ...item, entry_type: nextType };
+        return { ...item, entry_type: nextType, days:null, note:labels[nextType], status:nextType==="payment"?"paid":"confirmed" };
       })
     );
   };
@@ -309,6 +275,8 @@ export const LogTab: React.FC<LogTabProps> = ({
     setSubmitting(true);
     try {
       await onConfirm(draftItems, draftCard);
+    } catch {
+      // Keep the draft open for retry. App displays the error.
     } finally {
       setSubmitting(false);
     }
@@ -324,23 +292,19 @@ export const LogTab: React.FC<LogTabProps> = ({
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
   };
 
-  const filteredEntries = selectedFilterCardId
-    ? ledgerEntries.filter((e) => e.card_id === selectedFilterCardId)
-    : ledgerEntries;
-
-  const groupedEntries = useMemo(() => {
-    const groups: { dateGroup: string; items: { entry: LedgerEntry; timeLabel: string }[] }[] = [];
-    for (const entry of filteredEntries) {
-      const { dateGroup, timeLabel } = formatRelativeDateTime(entry.created_at, language);
-      const last = groups[groups.length - 1];
-      if (last && last.dateGroup === dateGroup) {
-        last.items.push({ entry, timeLabel });
-      } else {
-        groups.push({ dateGroup, items: [{ entry, timeLabel }] });
-      }
-    }
-    return groups;
-  }, [filteredEntries, language]);
+  const filteredEntries = ledgerEntries.filter(e=>
+    (!selectedFilterCardId || e.card_id===selectedFilterCardId) && (!kind || kind===e.entry_type) &&
+    e.created_at.startsWith(month) && [e.client_name,e.trade,e.note,e.amount,e.created_at,labels[e.entry_type]].join(" ").toLowerCase().includes(search.trim().toLowerCase())
+  );
+  function exportRows(){
+    const quote=(x:string|number)=>'"'+String(x).replace(/^([=+@-])/,"'$1").replace(/"/g,'""')+'"';
+    const rows=filteredEntries.map(e=>[e.created_at,e.client_name,e.entry_type,e.amount,e.days??"",e.note].map(quote).join(","));
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob(["\ufeffDate,Client,Type,INR,Days,Note\r\n"+rows.join("\r\n")],{type:"text/csv;charset=utf-8"}));
+    a.download="ShramVani-ledger.csv";
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }
 
   const isQueryAnswer = pendingParse?.intent === "query" && pendingParse?.status === "query";
 
@@ -356,110 +320,24 @@ export const LogTab: React.FC<LogTabProps> = ({
     (draftCard !== null || draftItems.length > 0) &&
     !isDisambiguating;
 
-  const quickPromptChips = useMemo(() => (t.voiceHintsLog || []).slice(0, 3), [t.voiceHintsLog]);
-
-  const pendingClientsCount = useMemo(() => {
-    if (!dues) return 0;
-    return dues.clients.filter((c) => c.net_pending > 0).length;
-  }, [dues]);
+  const genderized = (txt: string) => {
+    if (voiceGender !== "male" || (language !== "hi" && language !== "hinglish")) return txt;
+    return txt
+      .replace(/सुन रही हूँ/g, "सुन रहा हूँ")
+      .replace(/जोड़ रही हूँ/g, "जोड़ रहा हूँ")
+      .replace(/sun rahi hoon/gi, "sun raha hoon")
+      .replace(/jod rahi hoon/gi, "jod raha hoon");
+  };
 
   return (
     <div className="space-y-3.5">
-      {/* 1. Split White Snapshot Card + Mini Math Strip + 1-Tap Listen Full Balance */}
-      <section
-        data-tour="snapshot"
-        className={`rounded-[16px] bg-white border p-4 transition-colors ${
-          highlightSnapshot ? "border-[#16A34A] bg-[#F0FDF4]/60" : "border-[#E2E8F0]"
-        }`}
-      >
-        <div className="grid grid-cols-[1fr_1px_1fr] items-center gap-3.5">
-          <div className="min-w-0">
-            <div className="text-[12px] font-medium text-[#64748B] truncate">
-              {t.badgeEarned}
-            </div>
-            <div className="text-[22px] leading-tight font-bold tracking-tight tabular-nums whitespace-nowrap text-[#16A34A] mt-0.5">
-              {formatINR(totals.earned)}
-            </div>
-          </div>
-
-          <div className="w-px h-9 bg-[#E2E8F0]" />
-
-          <button
-            type="button"
-            onClick={() => onNavigateTab("dues")}
-            className="min-w-0 text-left group"
-          >
-            <div className="text-[12px] font-medium text-[#64748B] group-hover:text-[#1D4ED8] flex items-center justify-between gap-1 transition-colors">
-              <span className="truncate">{t.totalPendingLabel}</span>
-              <ArrowRight className="w-3 h-3 text-[#94A3B8] group-hover:text-[#1D4ED8] shrink-0" />
-            </div>
-            <div className="text-[22px] leading-tight font-bold tracking-tight tabular-nums whitespace-nowrap text-[#D97706] mt-0.5">
-              {pendingClientsCount > 0
-                ? `${pendingClientsCount} (${formatINR(totals.pending)})`
-                : formatINR(totals.pending)}
-            </div>
-          </button>
-        </div>
-
-        <div className="mt-2.5 pt-2 border-t border-[#E2E8F0] flex items-center justify-between gap-2">
-          <div className="text-[11px] font-medium text-[#64748B] tabular-nums flex items-center gap-1.5 flex-wrap">
-            <span>
-              {t.badgeParts}{" "}
-              <strong className="text-[#1D4ED8] whitespace-nowrap">+{formatINR(totals.parts)}</strong>
-            </span>
-            <span className="text-[#CBD5E1]">·</span>
-            <span>
-              {t.badgeAdvance}{" "}
-              <strong className="text-[#DC2626] whitespace-nowrap">
-                -{formatINR(totals.advances)}
-              </strong>
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleSpeakBalance}
-            aria-label={t.speakBalanceBtn}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] text-[11px] font-bold shrink-0 transition-colors"
-          >
-            <Volume2 className="w-3 h-3" />
-            <span>{t.speakBalanceBtn}</span>
-          </button>
-        </div>
-      </section>
-
       {/* Reassuring Processing Status Copy */}
       {isProcessing && (
         <section className="rounded-[16px] bg-[#EFF6FF] border border-[#BFDBFE] p-4 flex items-center gap-3 animate-slideUp">
           <span className="w-3 h-3 rounded-full bg-[#1D4ED8] animate-ping shrink-0" />
           <p className="text-[14px] font-semibold text-[#1E40AF]">
-            {t.statusCalculatingCopy}
+            {genderized(t.statusCalculatingCopy)}
           </p>
-        </section>
-      )}
-
-      {showQuickPromptSuggestions && micState !== "processing" && onRunPromptText && (
-        <section className="rounded-[16px] bg-white border border-[#BFDBFE] p-3 space-y-2 animate-slideUp shadow-sm">
-          <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#1D4ED8]">
-            {t.handsFreeEyebrow}
-          </div>
-          {quickPromptChips.map((promptText, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => {
-                if (micState === "listening") onCancelListening?.();
-                setShowQuickPromptSuggestions(false);
-                onRunPromptText(promptText);
-              }}
-              className="w-full min-h-10 px-3 py-2 rounded-xl bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] flex items-center gap-2.5 text-left text-xs font-medium text-[#0F172A]"
-            >
-              <span className="w-7 h-7 rounded-lg bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
-                {idx === 0 ? <Mic className="w-3.5 h-3.5" /> : idx === 1 ? <FileText className="w-3.5 h-3.5" /> : <IndianRupee className="w-3.5 h-3.5" />}
-              </span>
-              <span className="line-clamp-2 leading-snug">“{promptText}”</span>
-            </button>
-          ))}
         </section>
       )}
 
@@ -467,14 +345,14 @@ export const LogTab: React.FC<LogTabProps> = ({
       {micState === "listening" && (
         <section
           className={`rounded-[16px] bg-white border p-5 text-center space-y-5 animate-slideUp ${
-            "border-[#99F6E4]"
+            demoRole === "worker" ? "border-amber-300" : "border-[#99F6E4]"
           }`}
         >
           <div className="flex items-center justify-between gap-2">
             {demoRole === "worker" ? (
-                <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F0FDFA] text-[#0D9488] border border-[#99F6E4] text-xs font-extrabold">
-                <span className="w-2 h-2 rounded-full bg-[#0D9488] animate-blinkDot" />
-                <span>{language === "en" ? "🎙️ Worker speaking" : "🎙️ कारीगर बोल रहा है"}</span>
+              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-xs font-extrabold">
+                <span className="w-2 h-2 rounded-full bg-indigo-600 animate-blinkDot" />
+                <span>🎙️ Worker Speaking</span>
               </span>
             ) : (
               <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F0FDFA] text-[#0D9488] border border-[#99F6E4] text-xs font-bold">
@@ -516,7 +394,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                   )}
                 </>
               ) : (
-                <span className="font-semibold text-[#64748B]">{t.micListening}</span>
+                <span className="font-semibold text-[#64748B]">{genderized(t.micListening)}</span>
               )}
               <span className="inline-block w-[2.5px] h-[26px] bg-[#0D9488] align-text-bottom ml-1 rounded-full animate-cursorBlink" />
             </p>
@@ -879,7 +757,7 @@ export const LogTab: React.FC<LogTabProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (pendingParse) onSpeak(pendingParse.speech_text || pendingParse.readback_text);
+                  onSpeak(draftItems.length?draftItems.map(i=>[i.client_name,labels[i.entry_type],formatINR(i.amount)].join(" ")).join(". "):pendingParse.readback_text);
                 }}
                 className="w-8 h-8 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] flex items-center justify-center shrink-0"
                 aria-label="Listen"
@@ -962,7 +840,7 @@ export const LogTab: React.FC<LogTabProps> = ({
               {draftItems.length > 0 && (
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-xs font-semibold text-[#64748B]">
-                    {t.netPendingDueLabel}
+                    {en?"Change in balance":t.netPendingDueLabel}
                   </span>
                   <span className="text-[28px] leading-none font-bold text-[#0F172A] tabular-nums whitespace-nowrap shrink-0 tracking-tight">
                     {formatINR(computeDraftNet(draftItems))}
@@ -970,7 +848,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                 </div>
               )}
               <p className="text-xs font-medium text-[#475569] leading-relaxed">
-                {pendingParse?.readback_text}
+                {!draftItems.length && pendingParse?.readback_text}
               </p>
             </div>
 
@@ -988,7 +866,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                       <div className="min-w-0">
                         <div className="font-semibold text-[15px] text-[#0F172A] flex items-center gap-1.5 truncate">
                           <PlusCircle className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />
-                          <span className="truncate">{draftCard.client_name}</span>
+                          <input aria-label="Client name" value={draftCard.client_name} onChange={e=>setDraftCard({...draftCard,client_name:e.target.value})}/>
                         </div>
                         <span className="text-[11px] font-medium text-[#64748B]">
                           {tradeMeta.label} ·{" "}
@@ -1011,7 +889,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                         {editingDraft || pendingParse?.uncertain_field === "amount" ? (
                           <input
                             type="number"
-                            value={draftCard.daily_rate}
+                            value={draftCard.daily_rate || ""}
                             onChange={(e) =>
                               setDraftCard({
                                 ...draftCard,
@@ -1042,7 +920,8 @@ export const LogTab: React.FC<LogTabProps> = ({
 
             {draftItems.length > 0 && (
               <div className="space-y-2">
-                {pendingParse?.uncertain_field === "client" && (
+                <label className="line text-sm">Date<input type="date" max={today()} value={draftItems[0].work_date||today()} onChange={e=>setDraftItems(draftItems.map(it=>({...it,work_date:e.target.value,note:it.note.replace(/ \(\d{4}-\d{2}-\d{2}\)$/,"")})))}/></label>
+                {!draftCard && (editingDraft || pendingParse?.uncertain_field === "client") && (
                   <div className="p-2.5 rounded-xl bg-[#FFFBEB] border border-[#D97706]">
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-bold text-[#D97706]">
@@ -1057,7 +936,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                       onChange={(e) => handleSingleSlotClientChange(e.target.value)}
                       className="w-full rounded-xl border border-[#FDE68A] bg-white px-2.5 py-1.5 text-sm font-bold text-[#0F172A]"
                     >
-                      <option value="">{t.selectWorkCardOption}</option>
+                      <option value="" disabled>{t.selectWorkCardOption}</option>
                       {workCards.map((wc) => (
                         <option key={wc.id} value={wc.id}>
                           {wc.client_name} ({getTradeMeta(wc.trade, language).label} ·{" "}
@@ -1070,7 +949,7 @@ export const LogTab: React.FC<LogTabProps> = ({
 
                 {draftItems.map((item, idx) => {
                   const isAmtUncertain =
-                    item.uncertain && pendingParse?.uncertain_field === "amount";
+                    item.uncertain || !item.amount;
                   const isEarning = item.entry_type === "earning";
                   const isAdvance = item.entry_type === "advance";
                   const isPayment = item.entry_type === "payment";
@@ -1135,7 +1014,7 @@ export const LogTab: React.FC<LogTabProps> = ({
                               <span className="text-xs font-bold">{sign}₹</span>
                               <input
                                 type="number"
-                                value={item.amount}
+                                value={item.amount || ""}
                                 onChange={(e) => handleSingleSlotAmountChange(idx, e.target.value)}
                                 className="w-16 text-right font-extrabold text-sm bg-transparent focus:outline-none text-[#0F172A]"
                               />
@@ -1171,13 +1050,13 @@ export const LogTab: React.FC<LogTabProps> = ({
             <div className="space-y-2 pt-1">
               <button
                 type="button"
-                data-demo-confirm="true"
+                id="confirm-draft"
                 disabled={
-                  submitting ||
+                  submitting || draftItems.some(it=>!(it.amount>0)) || !!(draftCard && (!draftCard.client_name.trim() || draftCard.daily_rate<=0)) ||
                   (!draftCard && draftItems.length > 0 && draftItems.some((it) => !it.card_id))
                 }
                 onClick={handleConfirmClick}
-                className={`relative w-full h-[50px] px-4 rounded-[14px] bg-[#16A34A] hover:bg-[#15803D] disabled:bg-slate-300 text-white font-bold text-sm flex items-center justify-center gap-1.5 transition-colors active:scale-[0.98] ${demoConfirmAnimating ? "demo-confirm-button" : ""}`}
+                className="w-full h-[50px] px-4 rounded-[14px] bg-[#16A34A] hover:bg-[#15803D] disabled:bg-slate-300 text-white font-bold text-sm flex items-center justify-center gap-1.5 transition-colors active:scale-[0.98]"
               >
                 <CheckCircle2 className="w-4.5 h-4.5" />
                 <span>
@@ -1187,11 +1066,6 @@ export const LogTab: React.FC<LogTabProps> = ({
                       : `नया क्लाइंट जोड़ें व सेव करें (${draftCard.client_name})`
                     : t.confirmSaveBtn}
                 </span>
-                {demoConfirmAnimating && (
-                  <span className="demo-confirm-pointer absolute right-9 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white text-[#1D4ED8] shadow-lg flex items-center justify-center pointer-events-none" aria-hidden="true">
-                    <MousePointer2 className="w-5 h-5 fill-[#DBEAFE]" />
-                  </span>
-                )}
               </button>
 
               <div className="flex items-center gap-2">
@@ -1227,313 +1101,51 @@ export const LogTab: React.FC<LogTabProps> = ({
         </div>
       )}
 
-      {/* VIEW 2: WORK & LOG VIEW (Work Cards + Unified Ledger Sheet) */}
-      {(micState === "idle" || micState === "speaking") &&
-        !isProcessing &&
-        !showConfirmationGate &&
-        !isDisambiguating &&
-        (
-          <div data-tour="log-work" className="space-y-3.5 animate-slideUp">
-            <div role="tablist" aria-label={language === "hi" ? "काम और खाते के अनुभाग" : "Work and account sections"} className="grid grid-cols-2 gap-1 rounded-[14px] bg-[#F1F5F9] p-1">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeLogSection === "workCards"}
-                onClick={() => setActiveLogSection("workCards")}
-                className={`min-h-10 rounded-[11px] px-2 text-[11px] font-bold transition-colors ${activeLogSection === "workCards" ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B]"}`}
-              >
-                {t.workCardsHeading}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeLogSection === "dailyLogs"}
-                onClick={() => setActiveLogSection("dailyLogs")}
-                className={`min-h-10 rounded-[11px] px-2 text-[11px] font-bold transition-colors ${activeLogSection === "dailyLogs" ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B]"}`}
-              >
-                {t.recentLogsHeading}
-              </button>
+      <div className="columns" data-tour="log-work">
+        <section className="panel ledger">
+          <div className="line"><h2>{en?"Recent activity":t.recentLogsHeading}</h2>
+            <div className="flex gap-1">
+              <button className="icon" aria-expanded={filters} title="Search and filter" onClick={()=>setFilters(!filters)}><Search size={18}/></button>
+              <button className="icon" title="Export CSV" disabled={!filteredEntries.length} onClick={exportRows}><Download size={18}/></button>
             </div>
-
-            {activeLogSection === "workCards" && (
-            <section>
-              <div className="flex items-center justify-end mb-2">
-                {selectedFilterCardId !== null && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedFilterCardId(null)}
-                    className="px-2.5 py-0.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] text-[11px] font-bold flex items-center gap-1"
-                  >
-                    <span>{t.allFilterLabel}</span>
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-
-              <div className="space-y-2 pb-1">
-                {workCards.map((card) => {
-                  const active = selectedFilterCardId === card.id;
-                  const tradeMeta = getTradeMeta(card.trade, language);
-                  const pendingAmt = duesByCardId.get(card.id) ?? 0;
-                  const attendanceDone = todayAttendanceKeys.includes(
-                    `${card.client_name.trim().toLocaleLowerCase()}|${card.trade.trim().toLocaleLowerCase()}`
-                  );
-                  const payoutText = formatPayoutMeta(card.payout_cycle, card.leave_rule, language);
-
-                  return (
-                    <div
-                      key={card.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => setSelectedFilterCardId(active ? null : card.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setSelectedFilterCardId(active ? null : card.id);
-                        }
-                      }}
-                      className={`w-full min-h-[86px] rounded-[16px] px-3 py-2 border transition-colors cursor-pointer flex flex-col justify-between ${
-                        active
-                          ? "bg-[#EFF6FF] border-[#1D4ED8]"
-                          : "bg-white border-[#E2E8F0] hover:border-[#1D4ED8]/50"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <div
-                            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${tradeMeta.iconBg} ${tradeMeta.iconText}`}
-                          >
-                            <TradeIcon iconKey={tradeMeta.iconKey} className="w-3.5 h-3.5" />
-                          </div>
-                          <span className="font-semibold text-[13.5px] text-[#0F172A] truncate">
-                            {card.client_name}
-                          </span>
-                        </div>
-                        {pendingAmt > 0 ? (
-                          <span className="px-2 py-0.5 rounded-full bg-[#FFFBEB] text-[#D97706] text-[10px] font-bold tabular-nums whitespace-nowrap shrink-0">
-                            {formatINR(pendingAmt)}
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-[#F0FDF4] text-[#16A34A] text-[10px] font-bold shrink-0">
-                            {t.clearShort}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center justify-between gap-1">
-                        <div className="min-w-0 text-[10.5px] truncate">
-                          <span className="font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
-                            {formatINR(card.daily_rate)}/{t.perDayUnit}
-                          </span>
-                          <span className="text-[#64748B]"> · {payoutText.split(" • ")[0]}</span>
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            aria-label="Listen"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const cardMsg =
-                                language === "en"
-                                  ? `${card.client_name}, ₹${Math.round(
-                                      card.daily_rate
-                                    )} per day. ₹${Math.round(pendingAmt)} pending.`
-                                  : `${card.client_name}, ₹${Math.round(
-                                      card.daily_rate
-                                    )} प्रति दिन। कुल ₹${Math.round(pendingAmt)} बाकी हैं।`;
-                              onSpeak(cardMsg);
-                            }}
-                            className="w-6 h-6 rounded-full bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shrink-0"
-                          >
-                            <Volume2 className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isProcessing || attendanceDone}
-                            title={attendanceDone ? t.quickDayDoneBtn : t.quickDayBtn}
-                            aria-label={attendanceDone ? t.quickDayDoneBtn : t.quickDayBtn}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (!attendanceDone) onQuickLogDay(card);
-                            }}
-                            className={`px-2 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap disabled:opacity-70 ${
-                              attendanceDone
-                                ? "bg-[#1D4ED8] border-[#1D4ED8] text-white"
-                                : "bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]"
-                            }`}
-                          >
-                            {attendanceDone ? t.quickDayDoneBtn : t.quickDayBtn}
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Share ${card.client_name} on WhatsApp`}
-                            onClick={(e) => handleShareCardSummary(e, card)}
-                            className="w-6 h-6 rounded-full bg-[#F1F5F9] text-[#1D4ED8] flex items-center justify-center shrink-0"
-                          >
-                            <Share2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-            )}
-
-            {activeLogSection === "dailyLogs" && (
-            <section>
-              <div className="space-y-3">
-                {groupedEntries.map((group) => (
-                  <div key={group.dateGroup} className="space-y-1">
-                    <div className="text-[10.5px] font-bold text-[#64748B] uppercase tracking-wider px-1">
-                      {group.dateGroup}
-                    </div>
-
-                    <div className="bg-white rounded-2xl border border-[#E2E8F0] divide-y divide-[#E2E8F0] overflow-hidden">
-                      {group.items.map(({ entry, timeLabel }) => {
-                        const isEarning = entry.entry_type === "earning";
-                        const isAdvance = entry.entry_type === "advance";
-                        const isParts = entry.entry_type === "parts";
-
-                        const leftStrip = isEarning
-                          ? "bg-[#16A34A]"
-                          : isAdvance
-                          ? "bg-[#DC2626]"
-                          : isParts
-                          ? "bg-[#D97706]"
-                          : "bg-[#1D4ED8]";
-
-                        const pillCls = isEarning
-                          ? "bg-[#DCFCE7] text-[#16A34A]"
-                          : isAdvance
-                          ? "bg-[#FEE2E2] text-[#DC2626]"
-                          : isParts
-                          ? "bg-[#FEF3C7] text-[#D97706]"
-                          : "bg-[#DBEAFE] text-[#1D4ED8]";
-
-                        const amountCls = isEarning
-                          ? "text-[#16A34A]"
-                          : isAdvance
-                          ? "text-[#DC2626]"
-                          : isParts
-                          ? "text-[#D97706]"
-                          : "text-[#1D4ED8]";
-
-                        const sign = isAdvance || entry.entry_type === "payment" ? "-" : "+";
-                        const badgeLabel = isEarning
-                          ? t.badgeEarned
-                          : isAdvance
-                          ? t.badgeAdvance
-                          : isParts
-                          ? t.badgeParts
-                          : t.badgePaid;
-
-                        const dayBadge = isEarning ? formatDayBadge(entry.days, language) : null;
-
-                        return (
-                          <div
-                            key={entry.id}
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => {
-                              setSelectedLedgerEntry(entry);
-                              setConfirmDeleteStep(false);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
-                                setSelectedLedgerEntry(entry);
-                                setConfirmDeleteStep(false);
-                              }
-                            }}
-                            className="w-full text-left flex items-stretch hover:bg-[#F8FAFC] cursor-pointer transition-colors"
-                          >
-                            <div className={`w-1 shrink-0 ${leftStrip}`} />
-
-                            <div className="px-3 py-2.5 flex-1 flex items-center justify-between gap-2.5 min-w-0">
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${pillCls}`}
-                                  >
-                                    {isEarning ? (
-                                      <ArrowUpRight className="w-3 h-3" />
-                                    ) : isAdvance ? (
-                                      <ArrowDownLeft className="w-3 h-3" />
-                                    ) : isParts ? (
-                                      <Wrench className="w-3 h-3" />
-                                    ) : (
-                                      <CheckCircle2 className="w-3 h-3" />
-                                    )}
-                                    {badgeLabel}
-                                  </span>
-                                  <span className="font-semibold text-[15px] text-[#0F172A] truncate">
-                                    {entry.client_name}
-                                  </span>
-                                  {dayBadge && (
-                                    <span className="px-1.5 py-0.5 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] text-[9.5px] font-bold text-[#475569]">
-                                      {dayBadge}
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div className="flex items-center gap-2 mt-1 min-w-0">
-                                  <span className="text-[12.5px] text-[#64748B] truncate leading-snug">
-                                    {localizeLedgerNote(entry.note, language)}
-                                  </span>
-                                  {timeLabel && (
-                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#94A3B8] shrink-0">
-                                      <Clock className="w-2.5 h-2.5" />
-                                      {timeLabel}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-2 shrink-0">
-                                <span
-                                  className={`text-[18px] font-bold tabular-nums whitespace-nowrap shrink-0 ${amountCls}`}
-                                >
-                                  {sign}
-                                  {formatINR(entry.amount)}
-                                </span>
-                                <button
-                                  type="button"
-                                  aria-label="Listen"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onSpeak(
-                                      `${entry.client_name}, ₹${Math.round(
-                                        entry.amount
-                                      )}, ${localizeLedgerNote(entry.note, language)}`
-                                    );
-                                  }}
-                                  className="w-7 h-7 rounded-full bg-[#F1F5F9] hover:bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shrink-0 transition-colors"
-                                >
-                                  <Volume2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-
-                {filteredEntries.length === 0 && (
-                  <div className="text-center py-6 text-xs text-[#64748B] bg-white rounded-[16px] border border-dashed border-[#CBD5E1]">
-                    {t.noEntriesMsg}
-                  </div>
-                )}
-              </div>
-            </section>
-            )}
           </div>
-        )}
-
+          {(filters||search||kind||month||selectedFilterCardId) && <div className="filters">
+            <input aria-label="Search entries" placeholder="Search…" value={search} onChange={e=>setSearch(e.target.value)}/>
+            <select aria-label="Entry type" value={kind} onChange={e=>setKind(e.target.value)}><option value="">{t.allFilterLabel}</option>{Object.entries(labels).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>
+            <input type="month" aria-label="Month" value={month} onChange={e=>setMonth(e.target.value)}/>
+            <button onClick={()=>{setSearch("");setKind("");setMonth("");setSelectedFilterCardId(null);setFilters(false)}}>{t.clearShort}</button>
+            {selectedFilterCardId && <b>{workCards.find(c=>c.id===selectedFilterCardId)?.client_name}</b>}
+          </div>}
+          {filteredEntries.slice(0,limit).map(e=>{
+            const Icon={earning:Briefcase,advance:ArrowDownLeft,parts:Wrench,payment:Banknote}[e.entry_type];
+            const date=formatRelativeDateTime(e.created_at,language);
+            const minus=e.entry_type==="advance"||e.entry_type==="payment";
+            return <button className={"row "+e.entry_type} key={e.id} onClick={()=>setSelectedLedgerEntry(e)}>
+              <span className="tile"><Icon size={19}/></span>
+              <span className="person"><b>{e.client_name}</b><small>{localizeLedgerNote(e.note,language)||e.trade}</small></span>
+              <span className="tag">{labels[e.entry_type]}</span>
+              <span className="price"><b>{minus?"−":"+"}{formatINR(e.amount)}</b><small>{date.dateGroup}</small></span><ChevronRight size={16}/>
+            </button>
+          })}
+          {!filteredEntries.length&&<p className="p-5 text-sm">{t.noEntriesMsg}</p>}
+          {filteredEntries.length>limit&&<button className="more" onClick={()=>setLimit(limit+20)}>Show more ({filteredEntries.length-limit})</button>}
+        </section>
+        <div className="space-y-4">
+          <section className="panel clients">
+            <div className="line"><h2>{en?"Clients":t.workCardsHeading}<small>{workCards.length}</small></h2><button className="link" onClick={addClient}><Plus size={16}/>{en?"Add client":t.confirm}</button></div>
+            {workCards.map((card,i)=>{
+              const meta=getTradeMeta(card.trade,language);
+              return <div key={card.id} className={"row tone"+i%3}>
+                <button className="tile" title={t.allFilterLabel} aria-pressed={selectedFilterCardId===card.id} onClick={()=>setSelectedFilterCardId(selectedFilterCardId===card.id?null:card.id)}><TradeIcon iconKey={meta.iconKey} className="w-5 h-5"/></button>
+                <button className="person" onClick={()=>onOpenDueClient?.(card.id)}><b>{card.client_name}</b><small>{meta.label} · {formatINR(card.daily_rate)}/{t.perDayUnit}</small></button>
+                <button className="quick" title={t.quickDayBtn} onClick={()=>onQuickLogDay(card)}><Plus size={14}/>{en?"1 day":t.quickDayBtn}</button>
+                <button title="WhatsApp" onClick={e=>handleShareCardSummary(e,card)}><Share2 size={15}/></button>
+              </div>
+            })}
+          </section>
+          <details className="panel hints"><summary>{t.trySayingHeading}</summary>{t.voiceHintsLog.map(p=><button key={p} onClick={()=>onRunPromptText?.(p)}>{p}<ArrowRight size={16}/></button>)}</details>
+        </div>
+      </div>
       {/* Minimal Ledger Entry Action Sheet */}
       {selectedLedgerEntry && (
         <div

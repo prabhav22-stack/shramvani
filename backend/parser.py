@@ -18,7 +18,7 @@ from models import (
     LedgerItemDraft,
     SelfCorrectionItem,
     VoiceParseResponse,
-    WorkCardCreate,
+    WorkCardDraft,
     WorkCardOut,
 )
 
@@ -264,6 +264,21 @@ INDIC_WORD_MAP: Dict[str, str] = {
     "की": "ki",
     "से": "se",
     "को": "ko",
+    # Common native-script durations, dates and transaction cues.
+    "लाख": "lakh", "कमाए": "kamaya", "कमाये": "kamaya", "कमाई": "earnings",
+    "இரண்டு": "2", "அரை": "half", "நாட்கள்": "day", "நேற்று": "yesterday",
+    "மற்றும்": "and", "கொடுத்தார்": "paid", "வாங்கினேன்": "bought",
+    "రెండు": "2", "సగం": "half", "రోజులు": "day", "నిన్న": "yesterday",
+    "మరియు": "and", "అడ్వాన్స్": "advance", "ఇచ్చారు": "paid",
+    "दोन": "2", "अर्धा": "half", "काल": "yesterday", "आणि": "and", "दिले": "paid",
+    "ಎರಡು": "2", "ಅರ್ಧ": "half", "ನಿನ್ನೆ": "yesterday", "ಮತ್ತು": "and",
+    "ದಿನಗಳು": "day", "ಮುಂಗಡ": "advance", "ಕೊಟ್ಟರು": "paid",
+    "দুই": "2", "আধা": "half", "দিন": "day", "গতকাল": "yesterday",
+    "এবং": "and", "দিয়েছেন": "paid",
+    "બે": "2", "અડધો": "half", "દિવસ": "day", "ગઈકાલે": "yesterday",
+    "અને": "and", "આપ્યા": "paid",
+    "രണ്ട്": "2", "അര": "half", "ഇന്നലെ": "yesterday", "കൂടാതെ": "and",
+    "അഡ്വാൻസ്": "advance", "തന്നു": "paid",
     # High-frequency regional terms (Tamil, Telugu, Marathi, Kannada, Bengali, Gujarati, Malayalam)
     "முன்பணம்": "advance",
     "வேலை": "velai",
@@ -348,6 +363,7 @@ def transliterate_indic_to_latin(text: str) -> str:
     if not text:
         return ""
     out = text.translate(INDIC_DIGITS)
+    out = re.sub(r"(?<=\d),(?=\d)", "", out)
     for rx, script_name in _INDIC_SCRIPT_BLOCKS:
         def _repl(m: re.Match[str], sc: str = script_name) -> str:
             span = m.group(0).strip("।॥")
@@ -367,12 +383,13 @@ def normalize_indic_script_to_tokens(text: str) -> str:
     if not text:
         return ""
     out = text.translate(INDIC_DIGITS)
+    out = re.sub(r"(?<=\d),(?=\d)", "", out)
     # Apply longest-first multi-word phrase replacements cleanly
     for src, dst in INDIC_PHRASE_MAP:
         out = out.replace(src, f" {dst} ")
 
     # Map known regional words and transliterate ANY remaining Indic script tokens via indic-transliteration
-    tokens = re.findall(r"[^\s,.;:!?…]+|[,.;:!?…]+", out)
+    tokens = re.findall(r"(?:[^\s,.;:!?…]|(?<=\d)\.(?=\d))+|[,.;:!?…]+", out)
     mapped: List[str] = []
     for tok in tokens:
         clean_tok = tok.strip("।॥")
@@ -496,7 +513,10 @@ MULTIPLIER_WORDS: Dict[str, float] = {
     "hundred": 100,
     "hazaar": 1000,
     "hajar": 1000,
+    "hazar": 1000,
     "thousand": 1000,
+    "lakh": 100000,
+    "lac": 100000,
 }
 
 FRACTION_STANDALONES: Dict[str, float] = {
@@ -714,6 +734,9 @@ QUERY_QUESTION_WORDS = (
     "total",
     "mahine",
     "earned",
+    "earn",
+    "earnings",
+    "dues",
     "hisaab hai",
     "hisaab bata",
     "hisaab batao",
@@ -751,6 +774,14 @@ def normalize_indian_numbers(text: str) -> str:
     # Remove commas inside numbers like 4,500 -> 4500 and currency slash suffix 600/- -> 600
     cleaned = re.sub(r"(?<=\d),(?=\d)", "", cleaned)
     cleaned = re.sub(r"(\d+(?:\.\d+)?)\s*/-", r"\1", cleaned)
+    # Keep conjunctions between number words inside the price, but preserve intent boundaries.
+    cleaned = re.sub(r"\b(\d+(?:\.\d+)?)k\b", r"\1 thousand", cleaned, flags=re.I)
+    cleaned = re.sub(r"\b(hundred|thousand|lakh) and (?=one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)", r"\1 ", cleaned, flags=re.I)
+    cleaned = re.sub(r"\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[ -](one|two|three|four|five|six|seven|eight|nine)\b",
+                     lambda m: str(UNIT_WORDS[m[1].lower()] + UNIT_WORDS[m[2].lower()]), cleaned, flags=re.I)
+    cleaned = re.sub(r"\b(one|two|three|four|five|six|seven|eight|nine|\d+) and (?:a )?half\b",
+                     lambda m: f"{UNIT_WORDS.get(m[1].lower(), m[1])}.5", cleaned, flags=re.I)
+    cleaned = re.sub(r"\b(?:an?|ek) (hundred|thousand|lakh)\b", r"1 \1", cleaned, flags=re.I)
     # English spoken fractions & shorthand prices ("one and a half" -> 1.5, "six fifty" -> 650)
     cleaned = re.sub(r"\bone\s+and\s+a\s+half\b", "1.5", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\btwo\s+and\s+a\s+half\b", "2.5", cleaned, flags=re.IGNORECASE)
@@ -903,8 +934,8 @@ def normalize_indian_numbers(text: str) -> str:
                     # Check if another number follows (e.g., "do sau assi" or "ek hazaar do sau")
                     if j < n:
                         next_num = parse_simple_num(tokens[j])
-                        if next_num is not None and low(j) not in ("do", "saath") or (
-                            j + 1 < n and low(j + 1) in MULTIPLIER_WORDS
+                        if next_num is not None and (
+                            low(j) not in ("do", "saath") or low(j + 1) in MULTIPLIER_WORDS
                         ):
                             current = next_num
                             j += 1
@@ -1013,6 +1044,8 @@ def match_work_cards(text: str, cards: List[WorkCardOut]) -> List[WorkCardOut]:
     partial_matches: List[WorkCardOut] = []
 
     def _token_matches_text(card_tok: str) -> bool:
+        if card_tok.isdigit():
+            return card_tok in text_words
         if re.search(rf"\b{re.escape(card_tok)}\b", lower):
             return True
         if any(w == f"{card_tok}ji" or (w.startswith(card_tok) and len(card_tok) >= 4) for w in text_words):
@@ -1034,15 +1067,15 @@ def match_work_cards(text: str, cards: List[WorkCardOut]) -> List[WorkCardOut]:
 
     for card in cards:
         cname_low = transliterate_indic_to_latin(card.client_name).lower()
-        if cname_low in lower:
+        if cname_low and re.search(rf"\b{re.escape(cname_low)}\b", lower):
             exact_matches.append(card)
             continue
 
-        core_tokens = _clean_name_tokens(card.client_name)
+        core_tokens = _clean_name_tokens(cname_low)
         matched_tokens = [tok for tok in core_tokens if _token_matches_text(tok)]
         if len(matched_tokens) == len(core_tokens) and len(core_tokens) > 0:
             exact_matches.append(card)
-        elif len(matched_tokens) >= 1:
+        elif any(not tok.isdigit() for tok in matched_tokens):
             partial_matches.append(card)
 
     if len(exact_matches) == 1 and not partial_matches:
@@ -1173,6 +1206,11 @@ def _parse_daily_log_clauses(
     Handles both delimited clauses (commas/'aur'/'and') and comma-less multi-intent speech.
     Returns (items, uncertain_field).
     """
+    # Client identifiers such as Flat 302 are not rupee values.
+    corrected_text = re.sub(r"\b(?:flat|plot|site|block|room|shop|house)\s*(?:no\.?\s*)?\d+\b", "", corrected_text, flags=re.I)
+    corrected_text = re.sub(r"\bday before yesterday\b", "", corrected_text, flags=re.I)
+    corrected_text = re.sub(r"\b(?:at|@)\s*(\d+(?:\.\d+)?)\s*(?:rupees? )?(?:per|/|a)\s*(?:hour|hr)\b", r"hourly \1", corrected_text, flags=re.I)
+    corrected_text = re.sub(r"\b(?:at\s+)?(\d+(?:\.\d+)?)\s*(?:rupees? )?(?:per day|roz|/ day)\b", r"rate \1", corrected_text, flags=re.I)
     raw_clauses = [
         c.strip()
         for c in re.split(r"[,;]+|\b(?:aur|and|plus|tatha|phir|then|also)\b", corrected_text, flags=re.IGNORECASE)
@@ -1182,6 +1220,7 @@ def _parse_daily_log_clauses(
     clauses: List[str] = []
     for rc in raw_clauses:
         # Split comma-less multi-intent clauses e.g. "Ramesh ji full day 300 advance 280 brush"
+        rc = re.sub(r"\b(day|days|din|hours?|kaam|worked|work)\s+(?=(?:took|got|received|spent|bought|advance|paid)\b)", r"\1 | ", rc, flags=re.I)
         sub = re.sub(
             r"\b(full day|half day|poora din|pura din|\d+(?:\.\d+)?\s*(?:din|day|days|ghante|ghanta|hours?))\s+(?=\d)",
             r"\1 | ",
@@ -1212,6 +1251,15 @@ def _parse_daily_log_clauses(
             k in low for k in ("काम", "दिन", "दिहाड़ी", "velai", "pani", "kelsa", "naal", "roju")
         )
         has_payment = any(re.search(rf"\b{re.escape(k)}\b", low) for k in PAYMENT_KEYWORDS)
+
+        if has_part and not re.search(r"\b(?:advance|kharchi|udhaar)\b", low):
+            has_advance = False
+            if re.search(r"\b(?:bought|spent|kharida|paid for|purchased)\b", low):
+                has_payment = False
+            # A quantity before an explicit cost is not the cost.
+            cost = re.search(r"\b(?:for|cost|price|total|worth)\s+(\d+(?:\.\d+)?)\b", low)
+            if cost:
+                nums = [float(cost[1])]
 
         # Disambiguate "kharida" vs "liya"
         if has_part and not has_advance and not has_payment:
@@ -1324,7 +1372,7 @@ def _parse_daily_log_clauses(
                 overtime_hours = nums[0]
 
             # Direct rupee earnings: e.g. "800 ka kaam kiya", "Earned 900 at Ramesh", "Ramesh 650 work"
-            if not explicit_day_cue and overtime_hours == 0.0 and nums and nums[0] >= 50:
+            if not explicit_day_cue and overtime_hours == 0.0 and nums and nums[0] > 0:
                 earning_amt = nums[0]
                 calc_days = round(earning_amt / daily_rate, 2) if daily_rate > 0 else 1.0
                 items.append(
@@ -1343,20 +1391,24 @@ def _parse_daily_log_clauses(
             if not explicit_day_cue and overtime_hours == 0.0:
                 days = 1.0
 
-            if daily_rate > 0:
-                earning_amt = round(days * daily_rate + overtime_hours * (daily_rate / 8.0), 2)
+            override = re.search(r"\brate (\d+(?:\.\d+)?)", low)
+            rate = float(override[1]) if override else daily_rate
+            hourly = re.search(r"\bhourly (\d+(?:\.\d+)?)", low)
+            hourly_rate = float(hourly[1]) if hourly else rate / 8
+            if rate > 0 or (hourly and overtime_hours):
+                earning_amt = round(days * rate + overtime_hours * hourly_rate, 2)
                 note_parts = []
                 if days > 0:
-                    note_parts.append(f"{_format_num(days)} day(s) work @ ₹{_format_num(daily_rate)}/day")
+                    note_parts.append(f"{_format_num(days)} day(s) work @ ₹{_format_num(rate)}/day")
                 if overtime_hours > 0:
-                    note_parts.append(f"+ {_format_num(overtime_hours)}h overtime")
+                    note_parts.append(f"+ {_format_num(overtime_hours)}h @ ₹{_format_num(hourly_rate)}/h")
                 items.append(
                     LedgerItemDraft(
                         card_id=card_id,
                         client_name=client_name,
                         entry_type="earning",
                         amount=earning_amt,
-                        days=days if days > 0 else round(overtime_hours / 8.0, 2),
+                        days=round(days + overtime_hours / 8.0, 3),
                         note=" ".join(note_parts) or "Work logged",
                         status="confirmed",
                     )
@@ -1368,7 +1420,7 @@ def _parse_daily_log_clauses(
                         card_id=card_id,
                         client_name=client_name,
                         entry_type="earning",
-                        amount=nums[0] if nums else 0.0,
+                        amount=0.0,
                         days=days or 1.0,
                         note="Work logged (select client rate)",
                         status="confirmed",
@@ -1416,7 +1468,7 @@ READBACK_TEMPLATES: Dict[str, Dict[str, str]] = {
         "noise": "Maaf kijiye ji, awaaz saaf nahi aayi. Kripya thoda paas se aaram se dobara bolein.",
         "disambiguate": "Ji, ek se zyada {name} mile hain. Sahi client chunein: {options}.",
         "work_card": "Ji bilkul! Naya kaam card taiyaar hai: {client} ke liye {trade}, {rate} rupaye roz, aur {payout} payment. Kya save kar doon? Haan boliye ya confirm dabaiye.",
-        "daily_log": "Ji bilkul! {client} ka aaj ka hisaab likh liya hai: {summary}. Total {net} rupaye bante hain. Kya save kar doon? Haan boliye ya confirm dabaiye.",
+        "daily_log": "Ji bilkul! {client} ka hisaab likh liya hai: {summary}. Total {net} rupaye bante hain. Kya save kar doon? Haan boliye ya confirm dabaiye.",
         "settlement": "{client} ji ka kul baaki {net} rupaye hai, jismein {days} din ka kaam, {parts} rupaye samaan, aur {adv} rupaye kharchi shamil hai. Aap WhatsApp bill bhej sakte hain.",
         "repair_amount": "Ji, {client} ki entry mein rakam saaf nahi hui. Kripya peele box mein sahi rakam daal dein.",
         "repair_client": "Ji, client ka naam samajh nahi aaya. Kripya peele box se sahi client card chunein.",
@@ -1497,7 +1549,7 @@ READBACK_TEMPLATES: Dict[str, Dict[str, str]] = {
         "noise": "Sorry, I didn't catch that clearly. Please speak a little closer and try again.",
         "disambiguate": "I found more than one {name}: {options}. Please tap the right client.",
         "work_card": "Got it! New Work Card ready for {client} ({trade}) at {rate} rupees per day, {payout} payout. Shall I save this? Say yes or tap Confirm.",
-        "daily_log": "Got it! I have drafted today's entry for {client}: {summary}. Total comes to {net} rupees. Shall I save this? Say yes or tap Confirm.",
+        "daily_log": "For {client}, {summary}. Balance change: {net} rupees. Say yes or tap Confirm to save.",
         "settlement": "{client} has a total pending balance of {net} rupees for {days} days of work, {parts} rupees in parts, minus {adv} rupees advance. Ready to share on WhatsApp.",
         "repair_amount": "The amount for {client} was unclear. Please tap the highlighted amber box to fix it.",
         "repair_client": "I couldn't catch the client's name. Please select a Work Card from the highlighted box.",
@@ -1755,7 +1807,9 @@ def parse_voice_command(
     selected_transcript = select_best_transcript(transcript, alternatives, cards)
     repaired_transcript = repair_asr_confusions(selected_transcript)
 
-    if is_noise_or_empty(repaired_transcript):
+    negated = re.search(r"\b(?:didn't|did not|not paid|no work|no payment|unpaid|kaam nahi|nahi mila|nahi kiya)\b", repaired_transcript, re.I)
+    normalized = normalize_indian_numbers(repaired_transcript)
+    if negated or re.search(r"\b(?:kaam nahi|nahi mila|nahi kiya|payment nahi)\b", normalized, re.I) or is_noise_or_empty(repaired_transcript):
         return VoiceParseResponse(
             status="noise_retry",
             intent="unclear_noise",
@@ -1766,7 +1820,6 @@ def parse_voice_command(
             engine=engine,
         )
 
-    normalized = normalize_indian_numbers(repaired_transcript)
     corrected, corrections = extract_self_corrections(normalized)
     lower = corrected.lower()
 
@@ -1791,7 +1844,8 @@ def parse_voice_command(
         )
     ) or bool(re.search(r"\b\d+(?:\.\d+)?\b", corrected))
 
-    if has_query_cue and not has_settlement_action and not has_log_or_card_cue:
+    earnings_question = bool(re.search(r"\b(?:how much|what|show|kitna|total|earnings)\b", lower) and re.search(r"\b(?:earn|earned|earnings|kamaya)\b", lower))
+    if has_query_cue and not has_settlement_action and (not has_log_or_card_cue or earnings_question):
         # 0A. Client Due Query (with duplicate client disambiguation)
         if len(matched_cards) > 1:
             candidates = []
@@ -1826,7 +1880,7 @@ def parse_voice_command(
                 engine=engine,
             )
 
-        if len(matched_cards) == 1:
+        if len(matched_cards) == 1 and not earnings_question:
             target = matched_cards[0]
             due = dues_by_card.get(target.id) if dues_by_card else None
             amt = round(due.net_pending, 2) if due else 0.0
@@ -1858,7 +1912,7 @@ def parse_voice_command(
             )
 
         # 0B. Global Earnings Summary or Total Pending Query
-        asks_earnings = any(w in lower for w in ("kamaya", "earned", "earning", "mahine", "month", "aaj", "कमाई", "आज"))
+        asks_earnings = earnings_question or any(w in lower for w in ("kamaya", "earned", "earning", "mahine", "month", "aaj", "कमाई", "आज"))
         asks_dues = any(w in lower for w in ("baaki", "pending", "due", "bacha", "बाकी", "बकाया"))
         all_dues = list(dues_by_card.values()) if dues_by_card else []
         if asks_earnings and asks_dues:
@@ -1873,7 +1927,20 @@ def parse_voice_command(
                 speech_txt = f"आपका कुल बकाया {pending_txt} रुपये है और आज की कमाई {earned_txt} रुपये है।"
             amt = pending
         elif asks_earnings:
-            if today_earnings is not None and "mahine" not in lower and "month" not in lower:
+            date_key = extract_spoken_relative_date(corrected)
+            if "mahine" in lower or "month" in lower:
+                month = datetime.now().replace(day=1)
+                if "last month" in lower:
+                    month -= timedelta(days=1)
+                date_key = month.strftime("%Y-%m")
+            if matched_cards:
+                all_dues = [d for d in all_dues if d.card_id == matched_cards[0].id]
+                if not date_key and ("today" in lower or "aaj" in lower):
+                    date_key = datetime.now().strftime("%Y-%m-%d")
+            if date_key:
+                amt = round(sum(e.amount for d in all_dues for e in d.entries
+                                if e.entry_type == "earning" and e.created_at.startswith(date_key)), 2)
+            elif today_earnings is not None and not matched_cards and "all time" not in lower:
                 amt = round(float(today_earnings), 2)
             else:
                 amt = round(sum(d.total_earnings for d in all_dues), 2)
@@ -1942,7 +2009,8 @@ def parse_voice_command(
         for k in SETTLEMENT_KEYWORDS
     )
     if is_settlement:
-        if len(matched_cards) > 1:
+        if len(matched_cards) != 1 and cards:
+            matched_cards = matched_cards or cards
             candidates = []
             for c in matched_cards:
                 due = dues_by_card.get(c.id) if dues_by_card else None
@@ -2014,6 +2082,11 @@ def parse_voice_command(
             "din", "overtime", "ghante", "velai", "pani", "kelsa", "kaj", "joli",
         )
     ) or has_payment_verb
+    if matched_cards and re.search(r"\bpayment\b", lower) and re.search(r"\d", lower) and not re.search(r"\b(?:weekly|monthly|daily|roz|payout)\b", lower):
+        corrected = re.sub(r"\bpayment\b", "received", corrected, flags=re.I)
+        has_daily_log_cue = True
+    if matched_cards and re.search(r"\b(?:worked|work|kaam|\d+(?:\.\d+)? days?)\b", lower) and not re.search(r"\b(?:naya|new|chhutti|weekly|monthly|payout)\b", lower):
+        has_daily_log_cue = True
     if has_create_cue and not has_daily_log_cue:
         client_name = _extract_client_name_for_new_card(corrected)
         trade = _detect_trade(corrected)
@@ -2024,11 +2097,11 @@ def parse_voice_command(
         uncertain_field: Optional[str] = None
         confidence = 0.96
         if rate is None or rate <= 0:
-            rate = 500.0
+            rate = 0.0
             confidence = 0.75
             uncertain_field = "amount"
 
-        draft = WorkCardCreate(
+        draft = WorkCardDraft(
             client_name=client_name,
             trade=trade,
             daily_rate=rate,
@@ -2074,11 +2147,21 @@ def parse_voice_command(
             engine=engine,
         )
 
+    spoken_date = extract_spoken_relative_date(corrected)
+
+    def candidate_items(card: WorkCardOut) -> List[LedgerItemDraft]:
+        drafts, _ = _parse_daily_log_clauses(corrected, card.id, card.client_name, card.daily_rate)
+        if not drafts and re.fullmatch(r"\d+(?:\.\d+)?", corrected.strip()):
+            drafts = [LedgerItemDraft(card_id=card.id, client_name=card.client_name, entry_type="earning", amount=float(corrected))]
+        for draft in drafts:
+            draft.work_date = spoken_date
+        return drafts
+
     # 3. Duplicate Client Disambiguation for daily_log
     if len(matched_cards) > 1:
         candidates: List[DisambiguationCandidate] = []
         for card in matched_cards:
-            c_items, _ = _parse_daily_log_clauses(corrected, card.id, card.client_name, card.daily_rate)
+            c_items = candidate_items(card)
             candidates.append(
                 DisambiguationCandidate(
                     card_id=card.id,
@@ -2173,18 +2256,16 @@ def parse_voice_command(
                 engine=engine,
             )
 
-    new_card_draft: Optional[WorkCardCreate] = None
+    new_card_draft: Optional[WorkCardDraft] = None
     if has_named_new_client and items:
         # Preserve named new client & prepare 1-tap new WorkCard + Ledger save draft
-        inferred_rate = 600.0
+        inferred_rate = 0.0
         for it in items:
             if it.entry_type == "earning" and it.amount > 0:
                 inferred_rate = round(it.amount / max(0.25, it.days or 1.0), 2)
                 break
-            elif it.amount >= 200:
-                inferred_rate = it.amount
-                break
-        new_card_draft = WorkCardCreate(
+
+        new_card_draft = WorkCardDraft(
             client_name=client_name,
             trade=_detect_trade(corrected),
             daily_rate=inferred_rate,
@@ -2192,17 +2273,15 @@ def parse_voice_command(
             payout_cycle="Weekly",
             phone="",
         )
-        uncertain_field = None
+        uncertain_field = None if inferred_rate else "amount"
         for it in items:
             it.client_name = client_name
-            it.uncertain = False
-            if it.entry_type == "earning" and it.amount == 0:
-                it.amount = inferred_rate
+            it.uncertain = not it.amount
     elif matched_card is None:
         if cards and items:
             candidates = []
             for card in cards:
-                c_items, _ = _parse_daily_log_clauses(corrected, card.id, card.client_name, card.daily_rate)
+                c_items = candidate_items(card)
                 candidates.append(
                     DisambiguationCandidate(
                         card_id=card.id,
@@ -2235,9 +2314,9 @@ def parse_voice_command(
             it.uncertain = True
 
     confidence = 0.75 if uncertain_field else 0.96
-    spoken_date = extract_spoken_relative_date(repaired_transcript)
     if spoken_date and items:
         for it in items:
+            it.work_date = spoken_date
             if spoken_date not in (it.note or ""):
                 it.note = f"{it.note} ({spoken_date})" if it.note else spoken_date
     net_preview = _compute_net_preview(items)

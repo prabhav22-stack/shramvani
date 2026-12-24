@@ -74,7 +74,7 @@ export const api = {
 
   getDues: () => request<DuesResponse>("/api/dues"),
 
-  markDuePaid: (cardId: number, payload: { amount?: number; note?: string }) =>
+  markDuePaid: (cardId: number, payload: { amount?: number; note?: string; alert_id?: number }) =>
     request<{ ok: boolean; entry: LedgerEntry }>(`/api/dues/${cardId}/mark-paid`, {
       method: "POST",
       body: JSON.stringify(payload),

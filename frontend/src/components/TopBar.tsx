@@ -1,118 +1,71 @@
 import React from "react";
-import { ChevronDown, Globe, HelpCircle, Pencil, Play } from "lucide-react";
+import { ChevronDown, Globe, HelpCircle, UserRound, Settings2, BookOpen, Wallet, ShieldCheck, AudioLines } from "lucide-react";
 import { getLanguageMeta, TRANSLATIONS } from "../i18n/translations";
 import { getTutorialBundle } from "../i18n/tutorialTranslations";
-import { LanguageCode } from "../types";
+import { LanguageCode, TabId } from "../types";
 import { getGreetingByTime } from "../utils/format";
 
 interface TopBarProps {
+  tab: TabId; navigate: (id:TabId)=>void;
   language: LanguageCode;
   workerName?: string;
   isOffline: boolean;
   offlineCount: number;
+  largeText: boolean;
   onOpenProfileModal: () => void;
   onOpenLanguagePicker: () => void;
+  onToggleOffline: () => void;
+  onToggleLargeText: () => void;
   onOpenDemo: () => void;
   onOpenTutorial: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   language,
-  workerName,
+  tab, navigate, workerName,
   isOffline,
   offlineCount,
+  largeText,
   onOpenProfileModal,
   onOpenLanguagePicker,
+  onToggleOffline,
+  onToggleLargeText,
   onOpenDemo,
   onOpenTutorial,
 }) => {
   const meta = getLanguageMeta(language);
   const t = TRANSLATIONS[language];
   const tourUi = getTutorialBundle(language).ui;
-  const greeting = getGreetingByTime(language, "");
-
-  return (
-    <header
-      data-tour="topbar"
-      className="shrink-0 z-30 bg-[#F8FAFC] border-b border-[#E2E8F0] px-4 pt-3 pb-2 space-y-2 no-print"
-    >
-      {/* Row 1: Quiet Greeting + Bold Title (tappable for Profile & Voice Settings) + Online Status Pill */}
-      <div className="flex items-start justify-between gap-2">
-        <button
-          type="button"
-          onClick={onOpenProfileModal}
-          className="text-left min-w-0 group"
-        >
-          <div className="text-[12px] font-medium text-[#64748B] leading-tight truncate">
-            {greeting},
-          </div>
-          <div className="inline-flex items-center gap-1.5 text-[18px] font-extrabold text-[#0F172A] tracking-tight leading-tight group-hover:text-[#1D4ED8] transition-colors">
-            <span className="truncate">{workerName?.trim() || "ShramVani"}</span>
-            <Pencil className="w-3 h-3 text-[#94A3B8] group-hover:text-[#1D4ED8] shrink-0" />
-          </div>
-        </button>
-
-        <div
-          role="status"
-          aria-live="polite"
-          title={isOffline ? t.offlineLabel : t.onlineLabel}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold shrink-0 ${
-            isOffline
-              ? "bg-[#FFFBEB] border-[#FDE68A] text-[#D97706]"
-              : "bg-white border-[#E2E8F0] text-[#0F172A]"
-          }`}
-        >
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              isOffline ? "bg-[#D97706] animate-pulse" : "bg-[#16A34A]"
-            }`}
-          />
-          <span>{isOffline ? t.offlineLabel : t.onlineLabel}</span>
-          {offlineCount > 0 && (
-            <span className="px-1.5 rounded-full bg-[#D97706] text-white text-[10px] font-extrabold tabular-nums">
-              {offlineCount}
-            </span>
-          )}
+  const menu = React.useRef<HTMLDetailsElement>(null);
+  React.useEffect(() => {
+    const close = (e: Event) => {
+      if (menu.current && !menu.current.contains(e.target as Node)) menu.current.open = false;
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, []);
+  const en = language === "en";
+  return <header className="mast no-print" data-tour="topbar"><div className="wrap">
+    <button className="brand" onClick={()=>navigate("log")}><span><AudioLines size={24}/></span>ShramVani</button>
+    <nav>{(["log","dues","bank"] as const).map((id,i)=>{
+      const Icon = [BookOpen,Wallet,ShieldCheck][i];
+      return <button key={id} aria-current={tab===id?"page":undefined} onClick={()=>navigate(id)}>
+        <Icon size={18}/>{(en ? ["Work log","Dues","Bank shield"] : [t.tabLog,t.tabDues,t.tabBank])[i]}
+      </button>
+    })}</nav>
+    <div className="tools">
+      <button onClick={onToggleOffline} className={isOffline?"away":"online"}><i/>{isOffline?t.offlineLabel:t.onlineLabel}{offlineCount>0 && " ("+offlineCount+")"}</button>
+      <button onClick={onOpenLanguagePicker} title={t.welcomeChangeLang}><Globe size={17}/>{en?"English":meta.shortLabel}<ChevronDown size={14}/></button>
+      <details ref={menu} onKeyDown={e=>{if(e.key==="Escape")e.currentTarget.open=false}}>
+        <summary aria-label="Settings"><Settings2 size={19}/></summary>
+        <div onClick={()=>{if(menu.current)menu.current.open=false}}>
+          <button onClick={onOpenProfileModal}>{workerName || "Profile & voice"}</button>
+          <button onClick={onToggleLargeText} aria-pressed={largeText}>A+ Large text {largeText && "✓"}</button>
+          <button onClick={onOpenTutorial}>{tourUi.tourBtn}</button>
+          <button onClick={onOpenDemo}>{t.demoLabel}</button>
         </div>
-      </div>
-
-      {/* Row 2: Language, tutorial, and demo controls */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onOpenLanguagePicker}
-            title={t.welcomeChangeLang}
-            className="h-7 flex items-center gap-1 px-2.5 rounded-full bg-white hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[11.5px] font-semibold text-[#475569] transition-colors"
-          >
-            <Globe className="w-3 h-3 text-[#1D4ED8] shrink-0" />
-            <span className="max-w-[68px] truncate">{meta.shortLabel}</span>
-            <ChevronDown className="w-3 h-3 text-[#94A3B8] shrink-0" />
-          </button>
-
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onOpenTutorial}
-            className="h-7 flex items-center gap-1 px-2.5 rounded-full bg-white hover:border-[#1D4ED8] border border-[#E2E8F0] text-[#1D4ED8] text-[11.5px] font-bold transition-colors"
-            aria-label={tourUi.tourBtn}
-          >
-            <HelpCircle className="w-3 h-3 shrink-0" />
-            <span>{tourUi.tourBtn}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenDemo}
-            className="h-7 flex items-center gap-1 px-3 rounded-full bg-white hover:border-[#1D4ED8] border border-[#E2E8F0] text-[#0F172A] text-[11.5px] font-bold transition-colors"
-          >
-            <Play className="w-2.5 h-2.5 text-[#1D4ED8] fill-[#1D4ED8] shrink-0" />
-            <span>{t.demoLabel}</span>
-          </button>
-        </div>
-      </div>
-    </header>
-  );
+      </details>
+      <button className="avatar" aria-label="Profile" onClick={onOpenProfileModal}>{workerName?.trim()[0] || <UserRound size={18}/>}</button>
+    </div>
+  </div></header>
 };

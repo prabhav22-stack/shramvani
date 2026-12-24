@@ -1,3 +1,7 @@
+/// <reference types="vite/client" />
+import workerPath from "tesseract.js/dist/worker.min.js?url";
+import corePath from "tesseract.js-core/tesseract-core-lstm.wasm.js?url";
+import englishData from "@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url";
 import { createWorker, Worker } from "tesseract.js";
 
 export interface ExtractedScreenshotResult {
@@ -16,6 +20,8 @@ let activeProgressCb: ((pct: number) => void) | null = null;
 export function prewarmOcrWorker(): Promise<Worker> {
   if (!sharedWorkerPromise) {
     sharedWorkerPromise = createWorker("eng", 1, {
+      langPath:new URL(".",new URL(englishData,window.location.href)).href,
+      workerPath, corePath, workerBlobURL:false,
       logger: (m) => {
         if (m.status === "recognizing text" && typeof m.progress === "number" && activeProgressCb) {
           activeProgressCb(Math.min(99, Math.round(26 + m.progress * 73)));
@@ -53,7 +59,7 @@ export async function preprocessBankScreenshot(
         } else if (img.width > maxWidth) {
           targetW = maxWidth;
         }
-        const scale = targetW / Math.max(1, img.width);
+        const scale = Math.min(targetW / Math.max(1, img.width), 6000 / Math.max(1,img.height));
         const w = Math.max(1, Math.round(img.width * scale));
         const h = Math.max(1, Math.round(img.height * scale));
 
@@ -98,15 +104,6 @@ export async function preprocessBankScreenshot(
       };
       img.src = String(reader.result);
     };
-    reader.readAsDataURL(file);
-  });
-}
-
-export function blobToBase64(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Could not read file"));
-    reader.onload = () => resolve(String(reader.result || ""));
     reader.readAsDataURL(file);
   });
 }

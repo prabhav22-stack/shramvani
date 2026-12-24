@@ -77,7 +77,7 @@ def _fetch_ledger_entries() -> List[LedgerEntryOut]:
             SELECT l.*, w.client_name, w.trade
             FROM ledger_entries l
             JOIN work_cards w ON w.id = l.card_id
-            ORDER BY l.id DESC
+            ORDER BY l.created_at DESC, l.id DESC
             """
         ).fetchall()
         return [LedgerEntryOut(**dict(r)) for r in rows]
@@ -238,6 +238,15 @@ def confirm_ledger(payload: LedgerConfirmRequest) -> Dict[str, object]:
             created_card = WorkCardOut(**dict(row))
 
         for item in payload.items:
+            if item.amount <= 0:
+                raise HTTPException(status_code=400, detail="Enter a positive amount")
+            now = datetime.now()
+            try:
+                day = datetime.strptime(item.work_date, "%Y-%m-%d").date() if item.work_date else now.date()
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid work date")
+            if day > now.date():
+                raise HTTPException(status_code=400, detail="Work date cannot be in the future")
             target_card_id = (
                 created_card.id
                 if created_card and item.card_id == created_for_missing_id
@@ -248,8 +257,8 @@ def confirm_ledger(payload: LedgerConfirmRequest) -> Dict[str, object]:
 
             cur = conn.execute(
                 """
-                INSERT INTO ledger_entries (card_id, entry_type, amount, days, note, status)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO ledger_entries (card_id, entry_type, amount, days, note, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     target_card_id,
@@ -258,6 +267,7 @@ def confirm_ledger(payload: LedgerConfirmRequest) -> Dict[str, object]:
                     item.days,
                     item.note.strip(),
                     item.status,
+                    f"{day} {now:%H:%M:%S}",
                 ),
             )
             row = conn.execute(
@@ -464,6 +474,26 @@ def mark_due_paid(card_id: int, payload: MarkPaidRequest) -> Dict[str, object]:
 
     note = payload.note or f"Settlement payment received ({target.client_name})"
     with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if payload.alert_id is not None:
+            consumed = conn.execute(
+                """
+                UPDATE bank_alerts SET matched_card_id = NULL
+                WHERE id = ? AND matched_card_id = ? AND category = 'credit' AND is_scam = 0
+                """,
+                (payload.alert_id, card_id),
+            )
+            if consumed.rowcount != 1:
+                raise HTTPException(status_code=409, detail="Credit is no longer available")
+        remaining = conn.execute(
+            """
+            SELECT ROUND(SUM(CASE WHEN entry_type IN ('earning','parts') THEN amount ELSE -amount END), 2)
+            FROM ledger_entries WHERE card_id = ?
+            """,
+            (card_id,),
+        ).fetchone()[0] or 0
+        if pay_amount > remaining:
+            raise HTTPException(status_code=409, detail="Payment exceeds the current balance")
         cur = conn.execute(
             """
             INSERT INTO ledger_entries (card_id, entry_type, amount, days, note, status)
@@ -651,7 +681,10 @@ def undo_ledger(payload: LedgerUndoRequest) -> Dict[str, object]:
         for entry_id in payload.entry_ids:
             conn.execute("DELETE FROM ledger_entries WHERE id = ?", (entry_id,))
         if payload.card_id_created is not None:
-            conn.execute("DELETE FROM work_cards WHERE id = ?", (payload.card_id_created,))
+            conn.execute(
+                "DELETE FROM work_cards WHERE id = ? AND NOT EXISTS (SELECT 1 FROM ledger_entries WHERE card_id = work_cards.id)",
+                (payload.card_id_created,),
+            )
     return {"ok": True}
 
 

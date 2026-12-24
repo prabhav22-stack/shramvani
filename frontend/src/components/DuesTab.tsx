@@ -25,9 +25,8 @@ import {
   getWeekdayShorts,
 } from "../utils/format";
 import { generateParchiPng, shareOrDownloadParchiPng } from "../utils/parchi";
-import { generateAndDownloadPassbookPdf } from "../utils/passbookPdf";
+
 import { TradeIcon } from "../utils/tradeIcons";
-import { isPlaceholderUpiId, UPI_PLACEHOLDER } from "../utils/upi";
 
 interface DuesTabProps {
   language: LanguageCode;
@@ -96,6 +95,8 @@ export const DuesTab: React.FC<DuesTabProps> = ({
       setPassbookOpen(true);
     }
   }, [forcePassbookOpen]);
+  const [filter,setFilter]=useState("");
+  const [onlyOpen,setOnlyOpen]=useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [selectedClient, setSelectedClient] = useState<ClientDueSummary | null>(null);
   const [waMode, setWaMode] = useState<"polite" | "detailed">("detailed");
@@ -108,7 +109,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
   useEffect(() => {
     if (selectedClient) {
       setPayMode("full");
-      setPayInputAmount(String(Math.max(0, Math.round(selectedClient.net_pending))));
+      setPayInputAmount(String(Math.max(0, selectedClient.net_pending)));
       setParchiDoneLabel(null);
     }
   }, [selectedClient]);
@@ -122,7 +123,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
     setSelectedClient(client);
     const speech =
       language === "hi" || language === "hinglish"
-        ? `${client.client_name} के कुल ₹${Math.round(client.net_pending)} बाकी हैं — ${
+        ? `${client.client_name} के कुल ₹${client.net_pending} बाकी हैं — ${
             client.total_days
           } दिन काम के ₹${Math.round(client.total_earnings)}, ₹${Math.round(
             client.total_parts
@@ -133,7 +134,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
             client.total_earnings
           )}, ${t.badgeParts} ₹${Math.round(client.total_parts)}, ${t.badgeAdvance} ₹${Math.round(
             client.total_advances
-          )}. ${t.netPendingDueLabel}: ₹${Math.round(client.net_pending)}.`;
+          )}. ${t.netPendingDueLabel}: ₹${client.net_pending}.`;
     onSpeak(speech);
   };
 
@@ -147,17 +148,49 @@ export const DuesTab: React.FC<DuesTabProps> = ({
     }
   }, [activeSettlementCardId, dues]);
 
+  const handleDownloadPassbook = () => {
+    if (!dues) return;
+    const pb = dues.income_passbook;
+    const lines = [
+      "============================================",
+      "       SHRAMVANI INCOME PASSBOOK   ",
+
+      "============================================",
+      `Worker            : ${workerProfile.name || "ShramVani Worker"}`,
+      `Trade             : ${workerProfile.trade || "Multi-Trade Karigar"}`,
+      `UPI ID            : ${workerProfile.upiId || ""}`,
+      `Period            : ${pb.month_label}`,
+      `Confirmed Earnings: ${formatINR(pb.total_confirmed_earnings)}`,
+      `Parts Reimbursed  : ${formatINR(pb.total_parts_reimbursed)}`,
+      `Recorded jobs     : ${pb.total_verified_jobs}`,
+      `Active Clients    : ${pb.active_clients}`,
+      "--------------------------------------------",
+      "CLIENT-WISE SUMMARY:",
+      ...dues.clients.map(
+        (c) =>
+          `- ${c.client_name} (${c.trade}): Earned ${formatINR(
+            c.total_earnings
+          )}, Pending ${formatINR(c.net_pending)}`
+      ),
+      "============================================",
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "ShramVani_Income_Passbook.txt";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const buildWhatsAppData = (client: ClientDueSummary) => {
-    const amt = Math.max(0, Number(client.net_pending.toFixed(2)));
-    const hasRealUpiId = !isPlaceholderUpiId(workerProfile.upiId);
-    const upiId = hasRealUpiId ? workerProfile.upiId.trim() : UPI_PLACEHOLDER;
+    const amt = Math.max(0, client.net_pending);
+    const upiId = (workerProfile.upiId || "").trim();
     const payee = encodeURIComponent(workerProfile.name || "ShramVaniWorker");
-    const upiLink = hasRealUpiId
-      ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${payee}&am=${amt.toFixed(2)}&cu=INR`
-      : "";
-    const msg = buildLocalizedWhatsAppBill(client, upiId, waMode, language, !hasRealUpiId);
+    const upiLink = !upiId || !amt ? "" : `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${payee}&am=${amt}&cu=INR`;
+    const msg = buildLocalizedWhatsAppBill(client, upiLink, waMode, language);
     const waHref = `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    return { amt, upiId, upiLink, msg, waHref, hasRealUpiId };
+    return { amt, upiId, upiLink, msg, waHref };
   };
 
   const handleMarkPaidClick = async () => {
@@ -173,6 +206,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
       await onMarkPaid(selectedClient.card_id, payAmt);
       onSpeak(`${selectedClient.client_name}: ₹${Math.round(payAmt)} ${t.badgePaid}.`);
       setSelectedClient(null);
+    } catch { /* keep payment open for retry */
     } finally {
       setMarkingPaid(false);
     }
@@ -188,14 +222,14 @@ export const DuesTab: React.FC<DuesTabProps> = ({
         <div className="hidden print-only-sheet p-6 bg-white text-slate-900 border border-slate-300 rounded-xl">
           <div className="flex items-center justify-between border-b-2 border-slate-900 pb-3 mb-4">
             <div>
-              <h1 className="text-2xl font-extrabold">ShramVani — Verified Income Statement</h1>
+              <h1 className="text-2xl font-extrabold">ShramVani — Income Statement</h1>
               <p className="text-xs text-slate-600">
                 {workerProfile.name || "ShramVani Worker"} ({workerProfile.trade || "Karigar"}) ·
-                Passbook ID: SV-2026-IN · {pb.month_label}
+                {pb.month_label}
               </p>
             </div>
             <div className="text-right">
-              <div className="text-xs font-bold uppercase text-emerald-700">Verified Record</div>
+              <div className="text-xs font-bold uppercase text-emerald-700">Worker record</div>
               <div className="text-lg font-extrabold tabular-nums">
                 {formatINR(pb.total_confirmed_earnings)}
               </div>
@@ -210,7 +244,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
               </div>
             </div>
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-              <div className="text-xs text-slate-500">Verified Jobs</div>
+              <div className="text-xs text-slate-500">Recorded jobs</div>
               <div className="text-lg font-bold tabular-nums">{pb.total_verified_jobs}</div>
             </div>
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
@@ -247,7 +281,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
           </table>
 
           <div className="mt-5 pt-3 border-t-2 border-slate-900 flex items-center justify-between text-xs font-bold text-slate-700">
-            <span>{t.loanKycFooter}</span>
+            <span>{t.incomePassbookTitle}</span>
             <span>
               {totalVerifiedDays} {t.perDayUnit} · {pb.active_clients} {t.clientsLabel} ·{" "}
               {formatINR(pb.total_confirmed_earnings)}
@@ -256,7 +290,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
         </div>
       )}
 
-      {/* 2. Personalized Trust & Clarity Verified Income Passbook */}
+      {/* 2. Personalized Trust & Clarity Income Passbook */}
       {pb && (
         <section
           data-tour="passbook"
@@ -280,12 +314,12 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                   </span>
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F0FDF4] border border-[#BBF7D0] text-[#16A34A] text-[10px] font-bold">
                     <ShieldCheck className="w-3 h-3" />
-                    {t.verifiedLabel}
+                    {t.badgeEarned}
                   </span>
                 </div>
                 <div className="text-[11px] text-[#64748B] mt-0.5 truncate">
                   {workerProfile.name ? `${workerProfile.name} (${workerProfile.trade}) · ` : ""}
-                  ID: SV-2026-IN · {pb.month_label}
+                  {pb.month_label}
                 </div>
               </div>
             </div>
@@ -329,6 +363,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                     if (!dues) return;
                     setPdfBusy(true);
                     try {
+                      const {generateAndDownloadPassbookPdf}=await import("../utils/passbookPdf");
                       await generateAndDownloadPassbookPdf(dues, workerProfile, ledgerEntries);
                     } finally {
                       setPdfBusy(false);
@@ -338,22 +373,21 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                 >
                   <Download className="w-4 h-4" />
                   <span>
-                    {{
-                      hinglish: "PDF Passbook Download Karein",
-                      hi: "PDF पासबुक डाउनलोड करें",
-                      ta: "PDF பாஸ்புக்கைப் பதிவிறக்கவும்",
-                      te: "PDF పాస్‌బుక్ డౌన్‌లోడ్ చేయండి",
-                      mr: "PDF पासबुक डाउनलोड करा",
-                      kn: "PDF ಪಾಸ್‌ಬುಕ್ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
-                      bn: "PDF পাসবুক ডাউনলোড করুন",
-                      gu: "PDF પાસબુક ડાઉનલોડ કરો",
-                      ml: "PDF പാസ്‌ബുക്ക് ഡൗൺലോഡ് ചെയ്യുക",
-                      en: "Download PDF Passbook",
-                    }[language]}
+                    {language === "en"
+                      ? "Download PDF Passbook"
+                      : "PDF पासबुक डाउनलोड करें / Download PDF Passbook"}
                   </span>
                 </button>
 
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadPassbook}
+                    className="flex-1 h-9 px-3 rounded-[12px] bg-[#F1F5F9] hover:bg-[#E2E8F0] border border-[#E2E8F0] text-[#0F172A] font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{t.downloadReceipt}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => window.print()}
@@ -368,7 +402,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
               <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 flex items-start gap-2 text-[11px] text-[#475569]">
                 <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0 mt-0.5" />
                 <div className="leading-snug">
-                  <div className="font-bold text-[#0F172A]">{t.loanKycFooter}</div>
+                  <div className="font-bold text-[#0F172A]">{t.incomePassbookTitle}</div>
                   <div className="text-[10.5px] text-[#64748B] mt-0.5 tabular-nums">
                     {totalVerifiedDays} {t.perDayUnit} · {pb.active_clients} {t.clientsLabel} ·{" "}
                     <strong className="text-[#16A34A] whitespace-nowrap">
@@ -389,7 +423,10 @@ export const DuesTab: React.FC<DuesTabProps> = ({
         </h2>
 
         <div className="space-y-2.5">
-          {dues?.clients.map((client) => {
+          <div className="line"><input type="search" className="find flex-1 text-sm" placeholder={language==="en"?"Search clients or trades…":t.workCardsHeading} value={filter} onChange={e=>setFilter(e.target.value)}/>
+            <label className="flex gap-2 text-sm"><input type="checkbox" checked={onlyOpen} onChange={e=>setOnlyOpen(e.target.checked)}/>{t.badgePending}</label>
+          </div>
+          {dues?.clients.filter(c=>(!onlyOpen || c.net_pending>0) && (c.client_name+" "+c.trade).toLowerCase().includes(filter.trim().toLowerCase())).sort((a,b)=>b.net_pending-a.net_pending).map((client) => {
             const settled = client.net_pending <= 0;
             const tradeMeta = getTradeMeta(client.trade, language);
             const payoutText = formatPayoutMeta(client.payout_cycle, client.leave_rule, language);
@@ -445,7 +482,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                       onClick={() => {
                         const msg =
                           language === "en"
-                            ? `${client.client_name}: ₹${Math.round(client.net_pending)} pending.`
+                            ? `${client.client_name}: ₹${client.net_pending} pending.`
                             : `${client.client_name} के कुल ₹${Math.round(
                                 client.net_pending
                               )} बाकी हैं।`;
@@ -504,13 +541,13 @@ export const DuesTab: React.FC<DuesTabProps> = ({
       {/* 4. Paper-Receipt Settlement Modal with Scannable QR, Attendance Strip, Partial Payment & Parchi PNG */}
       {selectedClient &&
         (() => {
-          const { amt, upiId, upiLink, msg, waHref, hasRealUpiId } = buildWhatsAppData(selectedClient);
+          const { amt, upiId, upiLink, msg, waHref } = buildWhatsAppData(selectedClient);
           const tradeMeta = getTradeMeta(selectedClient.trade, language);
           const filledDays = Math.min(7, Math.ceil(selectedClient.total_days));
           const hasHalf = selectedClient.total_days % 1 >= 0.4;
 
           return (
-            <div className="absolute inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-[2px] flex items-end justify-center p-2 no-print">
+            <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-[2px] flex items-end justify-center p-2 no-print">
               <div className="w-full bg-[#F8FAFC] rounded-[24px] border border-[#E2E8F0] overflow-hidden max-h-[92%] flex flex-col animate-slideUp">
                 <div className="bg-white text-[#0F172A] px-4 py-3 flex items-center justify-between gap-2 shrink-0 border-b border-[#E2E8F0]">
                   <div className="min-w-0">
@@ -549,39 +586,13 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                     <span className="text-[10px] font-extrabold text-[#64748B] uppercase">
                       {t.attendanceLabel}
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      {weekdays.map((dayName, idx) => {
-                        const isFull =
-                          idx < Math.floor(selectedClient.total_days) ||
-                          (idx < filledDays && !hasHalf);
-                        const isHalf = idx === Math.floor(selectedClient.total_days) && hasHalf;
-                        return (
-                          <div key={idx} className="flex flex-col items-center gap-0.5">
-                            <span
-                              className={`text-[10px] leading-none ${
-                                isFull
-                                  ? "text-[#16A34A]"
-                                  : isHalf
-                                  ? "text-[#D97706]"
-                                  : "text-[#CBD5E1]"
-                              }`}
-                            >
-                              {isFull ? "●" : isHalf ? "◐" : "○"}
-                            </span>
-                            <span className="text-[9px] font-semibold text-[#64748B]">
-                              {dayName}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <strong className="text-sm">{selectedClient.total_days} {t.perDayUnit}</strong>
                   </div>
 
                   <div className="rounded-2xl bg-white border border-[#E2E8F0] p-3.5 space-y-2 text-xs">
                     <div className="flex justify-between">
                       <span className="text-[#475569]">
-                        {t.badgeEarned} ({selectedClient.total_days} {t.perDayUnit} @{" "}
-                        {formatINR(selectedClient.daily_rate)})
+                        {t.badgeEarned} ({selectedClient.total_days} {t.perDayUnit})
                       </span>
                       <span className="font-bold text-[#16A34A] tabular-nums">
                         +{formatINR(selectedClient.total_earnings)}
@@ -617,29 +628,16 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                     </div>
                   </div>
 
-                  <div className="rounded-2xl bg-white border border-[#E2E8F0] p-3 flex items-center gap-3">
-                    {hasRealUpiId ? (
-                      <ScannableUpiQr value={upiLink} />
-                    ) : (
-                      <div className="w-24 h-24 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] flex flex-col items-center justify-center text-center text-[10px] font-bold text-[#64748B] shrink-0 px-2">
-                        <span>UPI ID</span>
-                        <span>placeholder</span>
-                      </div>
-                    )}
+                  {upiLink ? <div className="rounded-2xl bg-white border border-[#E2E8F0] p-3 flex items-center gap-3">
+                    <ScannableUpiQr value={upiLink} />
                     <div className="min-w-0 flex-1 space-y-1">
                       <span className="inline-block px-2 py-0.5 rounded-md bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-[11px] font-bold truncate max-w-full">
                         {upiId}
                       </span>
-                      <div className="text-sm font-bold text-[#0F172A]">
-                        {hasRealUpiId
-                          ? `${formatINR(amt)} UPI QR`
-                          : language === "en" ? "Set your UPI ID to enable QR" : "QR के लिए अपनी UPI ID सेट करें"}
-                      </div>
-                      <p className="text-[11px] text-[#64748B] leading-snug">
-                        {hasRealUpiId ? t.qrScanHint : "yourname@upi is only a placeholder."}
-                      </p>
+                      <div className="text-sm font-bold text-[#0F172A]">{formatINR(amt)} UPI QR</div>
+                      <p className="text-[11px] text-[#64748B] leading-snug">{t.qrScanHint}</p>
                     </div>
-                  </div>
+                  </div> : amt>0 && <p className="text-sm">Add your UPI ID in Profile to include a payment QR code.</p>}
 
                   <div className="rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0] p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -739,7 +737,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                             onClick={() => {
                               setPayMode("full");
                               setPayInputAmount(
-                                String(Math.max(0, Math.round(selectedClient.net_pending)))
+                                String(Math.max(0, selectedClient.net_pending))
                               );
                             }}
                             className={`px-2.5 py-1 rounded-[8px] text-[11px] font-bold transition-colors ${
@@ -765,7 +763,7 @@ export const DuesTab: React.FC<DuesTabProps> = ({
                             <input
                               type="number"
                               min={1}
-                              max={Math.round(selectedClient.net_pending)}
+                              max={selectedClient.net_pending}
                               value={payInputAmount}
                               onChange={(e) => setPayInputAmount(e.target.value)}
                               className="w-full text-sm font-bold text-[#0F172A] bg-transparent focus:outline-none tabular-nums"

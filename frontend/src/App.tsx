@@ -1,3 +1,5 @@
+import { CalendarDays, Plus, Volume2 as Speaker, ArrowUpRight, Wallet, Coins, Wrench as Tool, CircleDollarSign } from "lucide-react";
+import { ManualEntry } from "./components/ManualEntry";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Info, RotateCcw, Volume2, X } from "lucide-react";
 import { api } from "./api";
@@ -9,7 +11,7 @@ import { LogTab } from "./components/LogTab";
 import { MicDock } from "./components/MicDock";
 import { TopBar } from "./components/TopBar";
 import { TutorialOverlay } from "./components/TutorialOverlay";
-import { WelcomeScreen } from "./components/WelcomeScreen";
+
 import { useVoice } from "./hooks/useVoice";
 import { TRANSLATIONS } from "./i18n/translations";
 import { getTutorialBundle } from "./i18n/tutorialTranslations";
@@ -32,77 +34,15 @@ import {
 } from "./types";
 import { playScamAlert, playSuccess } from "./utils/earcons";
 import { formatINR } from "./utils/format";
-import { isPlaceholderUpiId, UPI_PLACEHOLDER } from "./utils/upi";
 
 const LS_LANGUAGE_KEY = "shramvani_language";
 const LS_OFFLINE_QUEUE_KEY = "shramvani_offline_queue";
 const LS_PROFILE_KEY = "shramvani_worker_profile";
 const LS_MUTED_KEY = "shramvani_audio_muted";
+const LS_LARGE_TEXT_KEY = "shramvani_large_text";
 const LS_DATA_CACHE_KEY = "shramvani_offline_data_cache";
-const LS_TODAY_ATTENDANCE_KEY = "shramvani_today_attendance";
-const LS_ACCOUNT_INITIALIZED_KEY = "shramvani_account_initialized";
-const LS_ACCOUNT_DATA_MODE_KEY = "shramvani_account_data_mode";
-const SS_WELCOMED_KEY = "shramvani_session_welcomed";
+
 const LS_TUTORIAL_DONE_KEY = "shramvani_tutorial_done";
-
-function safeLocalGet(key: string): string | null {
-  try { return typeof window === "undefined" ? null : window.localStorage.getItem(key); } catch { return null; }
-}
-
-function safeLocalSet(key: string, value: string): void {
-  try { if (typeof window !== "undefined") window.localStorage.setItem(key, value); } catch { /* Storage can be blocked or full. */ }
-}
-
-function safeSessionGet(key: string): string | null {
-  try { return typeof window === "undefined" ? null : window.sessionStorage.getItem(key); } catch { return null; }
-}
-
-function safeSessionSet(key: string, value: string): void {
-  try { if (typeof window !== "undefined") window.sessionStorage.setItem(key, value); } catch { /* Session storage is optional. */ }
-}
-
-function getLocalDayKey(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-
-function getAttendanceClientKey(card: Pick<WorkCard, "client_name" | "trade">): string {
-  return `${card.client_name.trim().toLocaleLowerCase()}|${card.trade.trim().toLocaleLowerCase()}`;
-}
-
-function getAttendanceKeysFromEntries(entries: LedgerEntry[], today: string): string[] {
-  return Array.from(new Set(entries
-    .filter((entry) =>
-      entry.entry_type === "earning" &&
-      entry.note === "Attendance marked · full day" &&
-      isLocalDateToday(entry.created_at, today)
-    )
-    .map((entry) => getAttendanceClientKey(entry))));
-}
-
-function isLocalDateToday(value: string, today: string): boolean {
-  const normalized = value.includes("T") ? value : value.replace(" ", "T");
-  const parsed = new Date(normalized);
-  if (Number.isNaN(parsed.getTime())) return false;
-  const date = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")}`;
-  return date === today;
-}
-
-function readTodayAttendance(): { date: string; keys: string[] } {
-  const today = getLocalDayKey();
-  try {
-    const parsed = JSON.parse(safeLocalGet(LS_TODAY_ATTENDANCE_KEY) || "null") as
-      | { date?: string; keys?: string[] }
-      | null;
-    const savedKeys = parsed?.date === today && Array.isArray(parsed.keys) ? parsed.keys : [];
-    const cachedKeys = (readOfflineDataCache()?.ledgerEntries || [])
-      .filter((entry) => entry.note === "Attendance marked · full day" && isLocalDateToday(entry.created_at, today))
-      .map((entry) => getAttendanceClientKey(entry));
-    return { date: today, keys: Array.from(new Set([...savedKeys, ...cachedKeys])) };
-  } catch {
-    return { date: today, keys: [] };
-  }
-}
 
 interface OfflineDataCache {
   workCards: WorkCard[];
@@ -113,12 +53,8 @@ interface OfflineDataCache {
 
 function readOfflineDataCache(): OfflineDataCache | null {
   try {
-    const raw = safeLocalGet(LS_DATA_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<OfflineDataCache>;
-    if (!Array.isArray(parsed.workCards) || !Array.isArray(parsed.ledgerEntries) || !Array.isArray(parsed.bankAlerts)) return null;
-    if (parsed.dues !== null && (!parsed.dues || !Array.isArray(parsed.dues.clients))) return null;
-    return parsed as OfflineDataCache;
+    const raw = localStorage.getItem(LS_DATA_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as OfflineDataCache) : null;
   } catch {
     return null;
   }
@@ -127,43 +63,19 @@ function readOfflineDataCache(): OfflineDataCache | null {
 const SPOKEN_CONFIRM_WORDS = [
   "haan",
   "han",
-  "haa",
   "ha",
-  "haan ji",
-  "han ji",
-  "haanji",
-  "hanji",
-  "ji haan",
-  "jee haan",
-  "ji han",
-  "haa ji",
-  "ha ji",
   "ji",
   "yes",
-  "yes ji",
-  "yeah",
-  "yep",
   "ok",
   "okay",
-  "sure",
   "confirm",
   "save",
   "theek hai",
-  "theek",
-  "sahi",
   "sahi hai",
   "pakka",
-  "bilkul",
   "हाँ",
   "हां",
-  "हां जी",
-  "हाँ जी",
-  "हांजी",
-  "हाँजी",
   "जी",
-  "जी हाँ",
-  "जी हां",
-  "हा",
   "ठीक है",
   "सही है",
   "सेव",
@@ -179,82 +91,36 @@ const SPOKEN_CONFIRM_WORDS = [
 
 const SPOKEN_CANCEL_WORDS = ["nahi", "galat", "cancel", "no", "नहीं", "गलत", "रद्द", "mat karo"];
 
-function normalizeShortVoiceReply(text: string): string {
+function adaptHindiGender(text: string, gender: VoiceGender): string {
+  if (gender !== "male") return text;
   return text
-    .normalize("NFKC")
-    .toLocaleLowerCase()
-    .replace(/[.,!?;:।॥،؛"'`()[\]{}]+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function matchesShortVoiceReply(
-  transcripts: string[],
-  phrases: string[],
-  rejectCorrections = false
-): boolean {
-  return transcripts.some((transcript) => {
-    const normalized = normalizeShortVoiceReply(transcript);
-    if (!normalized) return false;
-    const hasCorrection = /(^|\s)(nahi|nahin|नहीं|नही|wait|ruko|रुको|but|lekin|not)(?=\s|$)/u.test(normalized);
-    if (rejectCorrections && hasCorrection) return false;
-    return phrases.some((phrase) => {
-      const candidate = normalizeShortVoiceReply(phrase);
-      return normalized === candidate || normalized.startsWith(`${candidate} `);
-    });
-  });
-}
-
-function normalizeHindiAssistantSpeech(text: string): string {
-  // Voice persona changes the audio voice, not ShramVani's feminine self-reference.
-  return text
-    .replace(/संभाल लूँगा/g, "संभाल लूँगी")
-    .replace(/सुन रहा हूँ/g, "सुन रही हूँ")
-    .replace(/जोड़ रहा हूँ/g, "जोड़ रही हूँ")
-    .replace(/बोल रहा हूँ/g, "बोल रही हूँ")
-    .replace(/पढ़कर सुनाऊँगा/g, "पढ़कर सुनाऊँगी")
-    .replace(/मैं आपका डिजिटल बही-खाता साथी हूँ/g, "मैं आपकी डिजिटल बही-खाता साथी हूँ")
-    .replace(/(आप\b[^।.!?\n]{0,80}?)सकतीं?\s+(?:हैं|है)/gu, "$1सकते हैं")
-    .replace(/(आप\b[^।.!?\n]{0,80}?)करती\s+(?:हैं|है)/gu, "$1करते हैं")
-    .replace(/(आप\b[^।.!?\n]{0,80}?)रही\s+हैं/gu, "$1रहे हैं")
-    .replace(/\b(aap\b[^.!?\n]{0,80}?)samajh sakti hai\b/gi, "$1samajh sakte hain")
-    .replace(/\b(aap\b[^.!?\n]{0,80}?)(?:samajh|smjh)\s+(?:sakti|skati)\s+(?:hain|hai)\b/gi, "$1samajh sakte hain")
-    .replace(/\b(aap\b[^.!?\n]{0,80}?)kar sakti hai\b/gi, "$1kar sakte hain")
-    .replace(/\b(aap\b[^.!?\n]{0,80}?)kar\s+(?:sakti|skati)\s+(?:hain|hai)\b/gi, "$1kar sakte hain")
-    .replace(/\b(aap\b[^.!?\n]{0,80}?)kar rahi hain\b/gi, "$1kar rahe hain")
-    .replace(/\b(main\b[^.!?\n]{0,80}?)sambhal loonga\b/gi, "$1sambhal loongi")
-    .replace(/\b(main\b[^.!?\n]{0,80}?)sun raha hoon\b/gi, "$1sun rahi hoon");
+    .replace(/संभाल लूँगी/g, "संभाल लूँगा")
+    .replace(/सुन रही हूँ/g, "सुन रहा हूँ")
+    .replace(/जोड़ रही हूँ/g, "जोड़ रहा हूँ")
+    .replace(/बोल रही हूँ/g, "बोल रहा हूँ");
 }
 
 export default function App() {
   const [savedLang, setSavedLang] = useState<LanguageCode | null>(() => {
-    const raw = safeLocalGet(LS_LANGUAGE_KEY);
-    return raw && Object.prototype.hasOwnProperty.call(TRANSLATIONS, raw)
-      ? (raw as LanguageCode)
-      : null;
+    const raw = localStorage.getItem(LS_LANGUAGE_KEY);
+    return raw && raw in TRANSLATIONS ? raw as LanguageCode : null;
   });
 
-  // Show the welcome screen on each page launch; saved language and tutorial
-  // completion only change which onboarding actions are offered.
-  const [showWelcomeScreen, setShowWelcomeScreen] = useState<boolean>(
-    () => true
-  );
+  const [manual, setManual] = useState<"client"|"entry"|null>(null);
   const [showLanguageScreen, setShowLanguageScreen] = useState<boolean>(false);
 
-  const activeLanguage: LanguageCode = savedLang || "hinglish";
+  const activeLanguage: LanguageCode = savedLang || "en";
   const t = TRANSLATIONS[activeLanguage];
 
   const [workerProfile, setWorkerProfile] = useState<WorkerProfile>(() => {
     try {
-      const raw = safeLocalGet(LS_PROFILE_KEY);
+      const raw = localStorage.getItem(LS_PROFILE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as WorkerProfile;
         return {
           name: parsed.name || "",
           trade: parsed.trade || "Karigar",
-          upiId: isPlaceholderUpiId(parsed.upiId) ? UPI_PLACEHOLDER : parsed.upiId,
-          city: parsed.city || "",
-          state: parsed.state || "",
+          upiId: parsed.upiId === "rajesh@upi" ? "" : parsed.upiId || "",
           eshramUan: parsed.eshramUan || "",
           voiceGender: parsed.voiceGender === "male" ? "male" : "female",
           voiceSpeed:
@@ -269,9 +135,7 @@ export default function App() {
     return {
       name: "",
       trade: "Karigar",
-      upiId: UPI_PLACEHOLDER,
-      city: "",
-      state: "",
+      upiId: "",
       eshramUan: "",
       voiceGender: "female",
       voiceSpeed: "normal",
@@ -281,12 +145,14 @@ export default function App() {
   const [profileDraft, setProfileDraft] = useState<WorkerProfile>(workerProfile);
 
   const [audioMuted, setAudioMuted] = useState<boolean>(() => {
-    return safeLocalGet(LS_MUTED_KEY) === "true";
+    return localStorage.getItem(LS_MUTED_KEY) === "true";
   });
+  const [largeText, setLargeText] = useState<boolean>(() => {
+    return localStorage.getItem(LS_LARGE_TEXT_KEY) === "true";
+  });
+
   const [activeTab, setActiveTab] = useState<TabId>("log");
-  const [isOffline, setIsOffline] = useState(
-    () => typeof navigator !== "undefined" && !navigator.onLine
-  );
+  const [isOffline, setIsOffline] = useState(!navigator.onLine);
   const [snapshotHighlight, setSnapshotHighlight] = useState(false);
   const [openTypeBarSignal, setOpenTypeBarSignal] = useState(0);
 
@@ -297,17 +163,8 @@ export default function App() {
 
   const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedTranscript[]>(() => {
     try {
-      const raw = safeLocalGet(LS_OFFLINE_QUEUE_KEY);
-      const parsed: unknown = raw ? JSON.parse(raw) : [];
-      if (!Array.isArray(parsed)) return [];
-      return (parsed as unknown[]).filter((value): value is OfflineQueuedTranscript => {
-        if (!value || typeof value !== "object") return false;
-        const item = value as Partial<OfflineQueuedTranscript>;
-        return typeof item.id === "string" && typeof item.transcript === "string" &&
-          typeof item.language === "string" && Object.prototype.hasOwnProperty.call(TRANSLATIONS, item.language) &&
-          typeof item.activeTab === "string" && ["log", "dues", "bank"].includes(item.activeTab) &&
-          typeof item.createdAt === "string";
-      });
+      const raw = localStorage.getItem(LS_OFFLINE_QUEUE_KEY);
+      return raw ? (JSON.parse(raw) as OfflineQueuedTranscript[]) : [];
     } catch {
       return [];
     }
@@ -322,23 +179,16 @@ export default function App() {
   const [bankAlerts, setBankAlerts] = useState<BankAlert[]>(
     () => readOfflineDataCache()?.bankAlerts || []
   );
-  const [todayAttendance, setTodayAttendance] = useState(() => ({ date: getLocalDayKey(), keys: [] as string[] }));
 
   const [pendingParse, setPendingParse] = useState<VoiceParseResponse | null>(null);
   const [focusRepairSignal, setFocusRepairSignal] = useState(0);
-  const [promptSuggestionsSignal, setPromptSuggestionsSignal] = useState(0);
   const [activeSettlementCardId, setActiveSettlementCardId] = useState<number | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  const [demoDataMode, setDemoDataMode] = useState(() => safeLocalGet("shramvani_demo_data_mode") === "true");
-  const [demoPassbookOpen, setDemoPassbookOpen] = useState(false);
-  const [demoConfirmAnimating, setDemoConfirmAnimating] = useState(false);
+  const [demoDataMode, setDemoDataMode] = useState(false);
   const [completedScenarioIds, setCompletedScenarioIds] = useState<string[]>([]);
+  const [resetting, setResetting] = useState(false);
   const frameRef = useRef<HTMLDivElement>(null);
-  const attendanceInFlightRef = useRef(new Set<string>());
-  const dataResetGenerationRef = useRef(0);
-  const startTutorialAfterLanguageRef = useRef(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [tutorialStep, setTutorialStep] = useState(0);
   const [toast, setToast] = useState<{
@@ -354,7 +204,7 @@ export default function App() {
       undoData?: { entryIds: number[]; cardIdCreated: number | null }
     ) => {
       setToast({ text, kind, undoData });
-      const duration = undoData ? 8500 : 5000;
+      const duration = undoData ? 5000 : 3500;
       window.setTimeout(() => {
         setToast((curr) => (curr?.text === text ? null : curr));
       }, duration);
@@ -363,7 +213,6 @@ export default function App() {
   );
 
   const refreshData = useCallback(async () => {
-    const resetGeneration = dataResetGenerationRef.current;
     try {
       const [h, wc, le, d, ba, prof] = await Promise.all([
         api.health(),
@@ -373,105 +222,35 @@ export default function App() {
         api.listBankAlerts(),
         api.getProfile().catch(() => null),
       ]);
-      if (resetGeneration !== dataResetGenerationRef.current) return;
-      const accountDataMode = safeLocalGet(LS_ACCOUNT_DATA_MODE_KEY);
-      const legacyEmptyStart = accountDataMode === null &&
-        safeLocalGet(LS_ACCOUNT_INITIALIZED_KEY) === "true" &&
-        safeLocalGet("shramvani_demo_data_mode") !== "true";
-      if (accountDataMode === "empty" || legacyEmptyStart) {
-        safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "empty");
-        const emptyAttendance = { date: getLocalDayKey(), keys: [] as string[] };
-        setHealth(h);
-        setWorkCards([]);
-        setLedgerEntries([]);
-        setDues(null);
-        setBankAlerts([]);
-        setOfflineQueue([]);
-        setTodayAttendance(emptyAttendance);
-        safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(emptyAttendance));
-        safeLocalSet(LS_OFFLINE_QUEUE_KEY, "[]");
-        safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
-          workCards: [],
-          ledgerEntries: [],
-          dues: null,
-          bankAlerts: [],
-        }));
-        return;
-      }
-      // Vercel's temporary SQLite database can return an empty card list from
-      // a different serverless instance. Keep the browser's known cards in
-      // that case; explicit reset/undo flows update the cache before refresh.
-      const cached = readOfflineDataCache();
-      const keepDemoSnapshot = safeLocalGet("shramvani_demo_data_mode") !== "false";
-      const cachedWorkCards = cached?.workCards || [];
-      const cachedLedgerEntries = cached?.ledgerEntries || [];
-      const cachedDues = cached?.dues || null;
-      const cachedBankAlerts = cached?.bankAlerts || [];
-      const visibleWorkCards = wc.length < cachedWorkCards.length && keepDemoSnapshot
-        ? cachedWorkCards
-        : wc;
-      const visibleLedgerEntries = le.length < cachedLedgerEntries.length && keepDemoSnapshot
-        ? cachedLedgerEntries
-        : le;
-      const visibleDues = d.clients.length < (cachedDues?.clients.length || 0) && keepDemoSnapshot
-        ? cachedDues
-        : d;
-      const visibleBankAlerts = ba.length < cachedBankAlerts.length && keepDemoSnapshot
-        ? cachedBankAlerts
-        : ba;
       setHealth(h);
-      setWorkCards(visibleWorkCards);
-      setLedgerEntries(visibleLedgerEntries);
-      setDues(visibleDues);
-      setBankAlerts(visibleBankAlerts);
-      // Attendance completion is derived from the server-confirmed ledger, not
-      // a standalone local flag that can survive a Vercel /tmp database reset.
-      const serverAttendance = {
-        date: getLocalDayKey(),
-        keys: getAttendanceKeysFromEntries(le, getLocalDayKey()),
-      };
-      setTodayAttendance(serverAttendance);
-      safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(serverAttendance));
+      setWorkCards(wc);
+      setLedgerEntries(le);
+      setDues(d);
+      setBankAlerts(ba);
       try {
-        safeLocalSet(
+        localStorage.setItem(
           LS_DATA_CACHE_KEY,
-          JSON.stringify({
-            workCards: visibleWorkCards,
-            ledgerEntries: visibleLedgerEntries,
-            dues: visibleDues,
-            bankAlerts: visibleBankAlerts,
-          })
+          JSON.stringify({ workCards: wc, ledgerEntries: le, dues: d, bankAlerts: ba })
         );
       } catch {
         // ignore quota errors
       }
-      if (prof && !safeLocalGet(LS_PROFILE_KEY)) {
+      if (prof && !localStorage.getItem(LS_PROFILE_KEY)) {
         setWorkerProfile((prev) => ({
           ...prev,
           name: prof.name || "",
           trade: prof.trade || "Karigar",
-          upiId: isPlaceholderUpiId(prof.upi_id) ? UPI_PLACEHOLDER : prof.upi_id,
+          upiId: prof.upi_id === "rajesh@upi" ? "" : prof.upi_id || "",
           eshramUan: prof.eshram_uan || "",
         }));
       }
     } catch (err) {
-      if (resetGeneration !== dataResetGenerationRef.current) return;
       const cached = readOfflineDataCache();
       if (cached) {
         setWorkCards(cached.workCards);
         setLedgerEntries(cached.ledgerEntries);
         setDues(cached.dues);
         setBankAlerts(cached.bankAlerts);
-        const cachedAttendance = {
-          date: getLocalDayKey(),
-          keys: getAttendanceKeysFromEntries(cached.ledgerEntries, getLocalDayKey()),
-        };
-        setTodayAttendance(cachedAttendance);
-        safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(cachedAttendance));
-      } else {
-        const noAttendance = { date: getLocalDayKey(), keys: [] as string[] };
-        setTodayAttendance(noAttendance);
-        safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(noAttendance));
       }
       console.error("Failed to load ShramVani data:", err);
     }
@@ -482,7 +261,7 @@ export default function App() {
   }, [refreshData]);
 
   useEffect(() => {
-    safeLocalSet(LS_OFFLINE_QUEUE_KEY, JSON.stringify(offlineQueue));
+    localStorage.setItem(LS_OFFLINE_QUEUE_KEY, JSON.stringify(offlineQueue));
   }, [offlineQueue]);
 
   const activeGender: VoiceGender = workerProfile.voiceGender || "female";
@@ -493,9 +272,7 @@ export default function App() {
       const cleaned: WorkerProfile = {
         name: profile.name.trim(),
         trade: profile.trade.trim() || "Karigar",
-        upiId: isPlaceholderUpiId(profile.upiId) ? UPI_PLACEHOLDER : profile.upiId.trim(),
-        city: (profile.city || "").trim(),
-        state: (profile.state || "").trim(),
+        upiId: profile.upiId.trim() || "",
         eshramUan: (profile.eshramUan || "").trim(),
         voiceGender: profile.voiceGender === "male" ? "male" : "female",
         voiceSpeed:
@@ -504,7 +281,7 @@ export default function App() {
             : "normal",
       };
       setWorkerProfile(cleaned);
-      safeLocalSet(LS_PROFILE_KEY, JSON.stringify(cleaned));
+      localStorage.setItem(LS_PROFILE_KEY, JSON.stringify(cleaned));
       playSuccess(audioMuted);
       try {
         await api.saveProfile({
@@ -531,98 +308,24 @@ export default function App() {
     const { entryIds, cardIdCreated } = toast.undoData;
     setToast(null);
     await api.undoLedger({ entry_ids: entryIds, card_id_created: cardIdCreated });
-    const undoneAttendanceKeys = ledgerEntries
-      .filter((entry) => entryIds.includes(entry.id) && entry.note === "Attendance marked · full day")
-      .map((entry) => `${entry.client_name.trim().toLocaleLowerCase()}|${entry.trade.trim().toLocaleLowerCase()}`);
-    if (undoneAttendanceKeys.length) {
-      const currentAttendance = readTodayAttendance();
-      const nextAttendance = {
-        date: getLocalDayKey(),
-        keys: currentAttendance.keys.filter((key) => !undoneAttendanceKeys.includes(key)),
-      };
-      setTodayAttendance(nextAttendance);
-      safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(nextAttendance));
-    }
-    if (cardIdCreated !== null) {
-      const cached = readOfflineDataCache();
-      const remainingCards = (cached?.workCards || []).filter((card) => card.id !== cardIdCreated);
-      setWorkCards((current) => current.filter((card) => card.id !== cardIdCreated));
-      safeLocalSet(
-        LS_DATA_CACHE_KEY,
-        JSON.stringify({
-          workCards: remainingCards,
-          ledgerEntries: cached?.ledgerEntries || [],
-          dues: cached?.dues || null,
-          bankAlerts: cached?.bankAlerts || [],
-        })
-      );
-    }
     await refreshData();
   };
 
   const handleConfirmLedger = useCallback(
     async (items: LedgerItemDraft[], workCard?: WorkCardCreate | null) => {
-      try {
-        const referencedIds = Array.from(new Set(items.flatMap((item) => item.card_id === null ? [] : [item.card_id])));
-        const recoverCard = !workCard && referencedIds.length === 1
-          ? workCards.find((card) => card.id === referencedIds[0])
-          : undefined;
-        const res = await api.confirmLedger({
-          items,
-          work_card: workCard || null,
-          recover_missing_card: recoverCard ? {
-            client_name: recoverCard.client_name,
-            trade: recoverCard.trade,
-            daily_rate: recoverCard.daily_rate,
-            leave_rule: recoverCard.leave_rule,
-            payout_cycle: recoverCard.payout_cycle,
-            phone: recoverCard.phone,
-          } : null,
-        });
-        safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "active");
-        if (res.work_card) {
-          setWorkCards((current) => [
-            res.work_card!,
-            ...current.filter((card) => card.id !== res.work_card!.id),
-          ]);
-        }
-        setPendingParse(null);
-        await refreshData();
-        // Use the create response as the source of truth in case a serverless
-        // refresh lands on a different ephemeral SQLite instance.
-        if (res.work_card) {
-          const createdCard = res.work_card;
-          setWorkCards((current) => [
-            createdCard,
-            ...current.filter((card) => card.id !== createdCard.id),
-          ]);
-          const cached = readOfflineDataCache();
-          const cachedCards = cached?.workCards || [];
-          safeLocalSet(
-            LS_DATA_CACHE_KEY,
-            JSON.stringify({
-              workCards: [createdCard, ...cachedCards.filter((card) => card.id !== createdCard.id)],
-              ledgerEntries: cached?.ledgerEntries || [],
-              dues: cached?.dues || null,
-              bankAlerts: cached?.bankAlerts || [],
-            })
-          );
-        }
-        playSuccess(audioMuted);
-        triggerSnapshotHighlight();
-        const entryIds = res.entries.map((e) => e.id);
-        const cardIdCreated = res.work_card ? res.work_card.id : null;
-        showToast(t.entrySavedMsg, "success", { entryIds, cardIdCreated });
-        return true;
-      } catch (err) {
-        showToast(
-          err instanceof Error ? `Could not save: ${err.message}` : "Could not save. Please try again.",
-          "info"
-        );
-        return false;
-      }
+      const res = await api.confirmLedger({ items, work_card: workCard || null }).catch(err=>{
+        showToast("Could not save. Check the date, amount and connection.", "info");
+        throw err;
+      });
+      setPendingParse(null);
+      await refreshData();
+      playSuccess(audioMuted);
+      triggerSnapshotHighlight();
+      const entryIds = res.entries.map((e) => e.id);
+      const cardIdCreated = res.work_card ? res.work_card.id : null;
+      showToast(t.entrySavedMsg, "success", { entryIds, cardIdCreated });
     },
-    [audioMuted, refreshData, showToast, t.entrySavedMsg, triggerSnapshotHighlight, workCards]
+    [audioMuted, refreshData, showToast, t.entrySavedMsg, triggerSnapshotHighlight]
   );
 
   const processTranscriptRef = useRef<
@@ -676,70 +379,55 @@ export default function App() {
   });
 
   const speakWithGender = useCallback(
-    (
-      text: string,
-      overrideLang?: LanguageCode,
-      opts?: { urgent?: boolean; onDone?: () => void; preferBrowser?: boolean }
-    ) => {
-      speak(normalizeHindiAssistantSpeech(text), overrideLang, opts);
+    (text: string, overrideLang?: LanguageCode, opts?: { urgent?: boolean }) => {
+      speak(adaptHindiGender(text, activeGender), overrideLang, opts);
     },
     [activeGender, speak]
-  );
-
-  const speakTutorial = useCallback(
-    (text: string) => speakWithGender(text, activeLanguage),
-    [activeLanguage, speakWithGender]
   );
 
   const handleToggleMute = useCallback(() => {
     setAudioMuted((prev) => {
       const next = !prev;
-      safeLocalSet(LS_MUTED_KEY, String(next));
+      localStorage.setItem(LS_MUTED_KEY, String(next));
       if (next) stopSpeaking();
       return next;
     });
   }, [stopSpeaking]);
 
+  const handleToggleLargeText = useCallback(() => {
+    setLargeText((prev) => {
+      const next = !prev;
+      localStorage.setItem(LS_LARGE_TEXT_KEY, String(next));
+      return next;
+    });
+  }, []);
+
   const processTranscript = useCallback(
-    async (
-      transcript: string,
-      overrideTab?: TabId,
-      alternatives?: string[]
-    ) => {
+    async (transcript: string, overrideTab?: TabId, alternatives?: string[]) => {
       const clean = transcript.trim();
+      const lower = clean.toLowerCase().replace(/[.!?।]+$/, "");
       const targetTab = overrideTab || activeTab;
-      const replyCandidates = [clean, ...(alternatives || [])].filter(Boolean);
-      const isConfirm = matchesShortVoiceReply(replyCandidates, SPOKEN_CONFIRM_WORDS, true);
-      const isCancel = matchesShortVoiceReply(replyCandidates, SPOKEN_CANCEL_WORDS);
 
       // Explicit user-triggered spoken confirmation or rejection
-      if (pendingParse?.status === "parsed" && isConfirm) {
-        const saved = await handleConfirmLedger(pendingParse.items, pendingParse.work_card_draft);
-        if (saved) {
-          speakWithGender(
-            activeLanguage === "en" ? "Saved to your ledger!" : "जी, हिसाब पक्का सेव हो गया।"
-          );
+      if (targetTab==="log" && pendingParse && (pendingParse.status === "parsed" || pendingParse.status==="needs_disambiguation") && clean) {
+        const isConfirm = SPOKEN_CONFIRM_WORDS.some(
+          (w) => lower === w || clean === w
+        );
+        if (isConfirm) {
+          const saveButton=frameRef.current?.querySelector<HTMLButtonElement>("#confirm-draft");
+          if(!saveButton || saveButton.disabled) showToast(t.tapToFixLabel,"info");
+          else saveButton.click();
+
+          return;
         }
-        return;
-      }
-      if (pendingParse && isCancel) {
-        setPendingParse(null);
-        speakWithGender(activeLanguage === "en" ? "Okay, cancelled." : "ठीक है जी, रद्द कर दिया।");
-        return;
-      }
-      if (isConfirm) {
-        if (pendingParse?.status === "noise_retry") setPendingParse(null);
-        const response = pendingParse?.status === "needs_disambiguation"
-          ? activeLanguage === "en"
-            ? "Please choose the correct client from the list."
-            : "कृपया सूची में सही ग्राहक चुनें।"
-          : activeLanguage === "en"
-            ? "Okay. Please tell me what you would like to record."
-            : activeLanguage === "hi" || activeLanguage === "hinglish"
-              ? "जी, बताइए — क्या दर्ज करना है?"
-              : t.noiseRetryPrompt;
-        speakWithGender(response);
-        return;
+        const isCancel = SPOKEN_CANCEL_WORDS.some(
+          (w) => lower === w || clean === w
+        );
+        if (isCancel) {
+          setPendingParse(null);
+          speakWithGender(activeLanguage === "en" ? "Okay, cancelled." : "ठीक है जी, रद्द कर दिया।");
+          return;
+        }
       }
 
       if (isOffline) {
@@ -786,7 +474,8 @@ export default function App() {
         } else {
           setActiveTab("log");
           setPendingParse(res);
-          speakWithGender(res.speech_text || res.readback_text, activeLanguage);
+          // ZERO Auto-Listen after TTS finishes!
+          speakWithGender(res.speech_text || res.readback_text);
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Could not process voice input", "info");
@@ -803,7 +492,7 @@ export default function App() {
       pendingParse,
       showToast,
       speakWithGender,
-      t.noiseRetryPrompt,
+      t.noiseRetryPrompt, t.tapToFixLabel,
     ]
   );
 
@@ -813,6 +502,7 @@ export default function App() {
 
   const flushOfflineQueue = useCallback(async () => {
     if (offlineQueue.length === 0) return;
+    if(pendingParse || isProcessing) return;
     const queueCopy = [...offlineQueue];
     const nextItem = queueCopy[queueCopy.length - 1];
     showToast(`Syncing: "${nextItem.transcript}"`, "info");
@@ -824,133 +514,48 @@ export default function App() {
         active_tab: nextItem.activeTab,
         voice_gender: activeGender,
       });
-      setOfflineQueue((prev) => prev.filter((item) => item.id !== nextItem.id));
       setActiveTab("log");
-      setPendingParse(res);
+      setOfflineQueue(prev=>prev.filter(q=>q.id!==nextItem.id));
+      if(res.settlement_summary){
+        setActiveTab("dues");
+        setActiveSettlementCardId(res.settlement_summary.card_id);
+      } else setPendingParse(res);
       speakWithGender(res.speech_text || res.readback_text);
-    } catch (err) {
-      showToast(
-        err instanceof Error
-          ? `Could not sync yet: ${err.message}. Your command is still queued.`
-          : "Could not sync yet. Your command is still queued.",
-        "info"
-      );
+    } catch {
+      showToast("Sync failed. Your entry is still queued.", "info");
     } finally {
       setIsProcessing(false);
     }
-  }, [activeGender, offlineQueue, showToast, speakWithGender]);
+  }, [activeGender, offlineQueue, showToast, speakWithGender, pendingParse, isProcessing]);
+
+  const handleToggleOffline = () => {
+    const nextOffline = !isOffline;
+    setIsOffline(nextOffline);
+  };
+
+  const wasOffline = useRef(isOffline);
+  useEffect(()=>{
+    if(wasOffline.current && !isOffline) void flushOfflineQueue();
+    wasOffline.current=isOffline;
+  },[isOffline,flushOfflineQueue]);
+
+  const handleSelectLanguage = (code: LanguageCode, speakWelcome = true) => {
+    unlockAudio();
+    localStorage.setItem(LS_LANGUAGE_KEY, code);
+    setSavedLang(code);
+    setShowLanguageScreen(false);
+    if (speakWelcome) speakWithGender(TRANSLATIONS[code].welcomeGreeting, code);
+  };
 
   useEffect(() => {
-    const handleOffline = () => setIsOffline(true);
-    const handleOnline = () => {
-      setIsOffline(false);
-      if (offlineQueue.length > 0) {
-        window.setTimeout(() => flushOfflineQueue(), 250);
-      }
-    };
-
-    window.addEventListener("offline", handleOffline);
-    window.addEventListener("online", handleOnline);
+    const update = () => setIsOffline(!navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
     return () => {
-      window.removeEventListener("offline", handleOffline);
-      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
     };
-  }, [flushOfflineQueue, offlineQueue.length]);
-
-  const handleWelcomeGetStarted = async (skipTour = false) => {
-    unlockAudio();
-    safeSessionSet(SS_WELCOMED_KEY, "1");
-    if (skipTour && safeLocalGet(LS_ACCOUNT_INITIALIZED_KEY) !== "true") {
-      await api.clearDemo();
-      clearLocalDemoState();
-      setDemoDataMode(false);
-      safeLocalSet("shramvani_demo_data_mode", "false");
-      safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
-    }
-    if (skipTour) safeLocalSet(LS_TUTORIAL_DONE_KEY, "1");
-    setShowWelcomeScreen(false);
-    if (!savedLang) {
-      setShowLanguageScreen(true);
-    } else {
-      setShowLanguageScreen(false);
-      if (!safeLocalGet(LS_TUTORIAL_DONE_KEY)) {
-        setTutorialStep(0);
-        setActiveTab("log");
-        setTutorialOpen(true);
-      } else {
-        speakWithGender(TRANSLATIONS[savedLang].welcomeGreeting, savedLang);
-      }
-    }
-  };
-
-  const handleWelcomeStartTutorial = () => {
-    unlockAudio();
-    safeSessionSet(SS_WELCOMED_KEY, "1");
-    setShowWelcomeScreen(false);
-    if (!savedLang) {
-      startTutorialAfterLanguageRef.current = true;
-      setShowLanguageScreen(true);
-      return;
-    }
-    setShowLanguageScreen(false);
-    setTutorialStep(0);
-    setActiveTab("log");
-    setTutorialOpen(true);
-  };
-
-  const clearLocalDemoState = () => {
-    dataResetGenerationRef.current += 1;
-    setWorkCards([]);
-    setLedgerEntries([]);
-    setBankAlerts([]);
-    setDues(null);
-    setOfflineQueue([]);
-    safeLocalSet(LS_OFFLINE_QUEUE_KEY, "[]");
-    setPendingParse(null);
-    setActiveSettlementCardId(null);
-    setCompletedScenarioIds([]);
-    const freshAttendance = { date: getLocalDayKey(), keys: [] as string[] };
-    setTodayAttendance(freshAttendance);
-    safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(freshAttendance));
-    safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "empty");
-    safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({ workCards: [], ledgerEntries: [], dues: null, bankAlerts: [] }));
-  };
-
-  const resetWorkerNameForDemo = async () => {
-    const clearedProfile = { ...workerProfile, name: "" };
-    setProfileDraft(clearedProfile);
-    await handleSaveWorkerProfile(clearedProfile);
-  };
-
-  const handleSelectLanguage = (
-    code: LanguageCode,
-    speakWelcome = true,
-    spokenProfile?: Partial<Pick<WorkerProfile, "name" | "city" | "state">>
-  ) => {
-    unlockAudio();
-    safeSessionSet(SS_WELCOMED_KEY, "1");
-    safeLocalSet(LS_LANGUAGE_KEY, code);
-    setSavedLang(code);
-    const profileUpdates = Object.fromEntries(
-      Object.entries(spokenProfile || {}).filter(([, value]) => Boolean(value?.trim()))
-    ) as Partial<Pick<WorkerProfile, "name" | "city" | "state">>;
-    if (Object.keys(profileUpdates).length) {
-      const updatedProfile = { ...workerProfile, ...profileUpdates };
-      setProfileDraft(updatedProfile);
-      void handleSaveWorkerProfile(updatedProfile);
-    }
-    setShowLanguageScreen(false);
-    setShowWelcomeScreen(false);
-    const shouldStartTutorial = startTutorialAfterLanguageRef.current;
-    startTutorialAfterLanguageRef.current = false;
-    if (shouldStartTutorial || !safeLocalGet(LS_TUTORIAL_DONE_KEY)) {
-      setTutorialStep(0);
-      setActiveTab("log");
-      setTutorialOpen(true);
-    } else if (speakWelcome) {
-      speakWithGender(TRANSLATIONS[code].welcomeGreeting, code);
-    }
-  };
+  }, []);
 
   useEffect(() => {
     if (!tutorialOpen) return;
@@ -970,7 +575,7 @@ export default function App() {
 
   const handleSkipTutorial = () => {
     stopSpeaking();
-    safeLocalSet(LS_TUTORIAL_DONE_KEY, "1");
+    localStorage.setItem(LS_TUTORIAL_DONE_KEY, "1");
     setTutorialOpen(false);
     setActiveTab("log");
   };
@@ -978,49 +583,23 @@ export default function App() {
   const handleTutorialLoadSample = async () => {
     stopSpeaking();
     try {
-      clearLocalDemoState();
-      const seeded = await api.seedDemo();
-      safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
-      safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "demo");
-      safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
-        workCards: seeded.work_cards,
-        ledgerEntries: seeded.ledger_entries,
-        dues: seeded.dues,
-        bankAlerts: seeded.bank_alerts,
-      }));
-      await resetWorkerNameForDemo();
-      setDemoDataMode(true);
-      safeLocalSet("shramvani_demo_data_mode", "true");
+      if(!window.confirm("Replace all clients, ledger entries and alerts with sample data?"))return;
+      await api.seedDemo();
+      setPendingParse(null);
       await refreshData();
-      safeLocalSet(LS_TUTORIAL_DONE_KEY, "1");
-      setTutorialOpen(false);
-      setActiveTab("log");
-    } catch (err) {
-      showToast(
-        err instanceof Error ? `Could not load sample data: ${err.message}` : "Could not load sample data. Please try again.",
-        "info"
-      );
+    } catch {
+      // keep working even if offline
     }
+    localStorage.setItem(LS_TUTORIAL_DONE_KEY, "1");
+    setTutorialOpen(false);
+    setActiveTab("log");
   };
 
-  const handleTutorialStartFresh = async () => {
+  const handleTutorialStartFresh = () => {
     stopSpeaking();
-    try {
-      await api.clearDemo();
-      clearLocalDemoState();
-      safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
-      await resetWorkerNameForDemo();
-      setDemoDataMode(false);
-      safeLocalSet("shramvani_demo_data_mode", "false");
-      safeLocalSet(LS_TUTORIAL_DONE_KEY, "1");
-      setTutorialOpen(false);
-      setActiveTab("log");
-    } catch (err) {
-      showToast(
-        err instanceof Error ? `Could not start fresh: ${err.message}` : "Could not start fresh. Please try again.",
-        "info"
-      );
-    }
+    localStorage.setItem(LS_TUTORIAL_DONE_KEY, "1");
+    setTutorialOpen(false);
+    setActiveTab("log");
   };
 
   const handleDeleteLedgerEntry = async (entryId: number) => {
@@ -1030,144 +609,15 @@ export default function App() {
     showToast(t.entryDeletedMsg, "info");
   };
 
-  const handleQuickLogDay = async (card: WorkCard) => {
-    if (isOffline) {
-      await processTranscript(`${card.client_name} ke yahan aaj full day kaam`, "log");
-      return;
-    }
-
-    const attendanceKey = getAttendanceClientKey(card);
-    if (todayAttendance.date === getLocalDayKey() && todayAttendance.keys.includes(attendanceKey)) {
-      return;
-    }
-    if (attendanceInFlightRef.current.has(attendanceKey)) return;
-
-    attendanceInFlightRef.current.add(attendanceKey);
-    setIsProcessing(true);
-    try {
-      const result = await api.confirmLedger({
-        items: [{
-          card_id: card.id,
-          client_name: card.client_name,
-          entry_type: "earning",
-          amount: card.daily_rate,
-          days: 1,
-          note: "Attendance marked · full day",
-          status: "confirmed",
-        }],
-        recover_missing_card: {
-          client_name: card.client_name,
-          trade: card.trade,
-          daily_rate: card.daily_rate,
-          leave_rule: card.leave_rule,
-          payout_cycle: card.payout_cycle,
-          phone: card.phone,
-        },
-      });
-      const attendanceEntry = result.entries[0];
-      if (!attendanceEntry) throw new Error("Attendance was not returned by the server");
-      safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "active");
-
-      // Apply the confirmed server response locally before doing another read.
-      // On Vercel, a follow-up read can land on a different temporary SQLite instance.
-      const resolvedCard = result.work_card || card;
-      const nextWorkCards = [
-        resolvedCard,
-        ...workCards.filter((item) => item.id !== card.id && item.id !== resolvedCard.id),
-      ];
-      const nextLedgerEntries = [
-        ...ledgerEntries.filter((item) => !result.entries.some((saved) => saved.id === item.id)),
-        ...result.entries,
-      ];
-      const priorDues = dues || {
-        clients: [],
-        income_passbook: {
-          month_label: new Date().toLocaleDateString("en-IN", { month: "long", year: "numeric" }),
-          total_confirmed_earnings: 0,
-          total_parts_reimbursed: 0,
-          total_verified_jobs: 0,
-          active_clients: 0,
-        },
-      };
-      const entryAmount = Number(attendanceEntry.amount) || 0;
-      const entryDays = Number(attendanceEntry.days) || 1;
-      const dueIndex = priorDues.clients.findIndex(
-        (item) => item.card_id === attendanceEntry.card_id ||
-          getAttendanceClientKey(item) === getAttendanceClientKey(resolvedCard)
-      );
-      const currentDue = dueIndex >= 0
-        ? priorDues.clients[dueIndex]
-        : {
-            card_id: attendanceEntry.card_id,
-            client_name: resolvedCard.client_name,
-            trade: resolvedCard.trade,
-            daily_rate: resolvedCard.daily_rate,
-            leave_rule: resolvedCard.leave_rule,
-            payout_cycle: resolvedCard.payout_cycle,
-            phone: resolvedCard.phone,
-            total_days: 0,
-            total_earnings: 0,
-            total_parts: 0,
-            total_advances: 0,
-            total_payments: 0,
-            net_pending: 0,
-            entries: [],
-          };
-      const updatedDue = {
-        ...currentDue,
-        card_id: attendanceEntry.card_id,
-        total_days: Math.round((currentDue.total_days + entryDays) * 100) / 100,
-        total_earnings: Math.round((currentDue.total_earnings + entryAmount) * 100) / 100,
-        net_pending: Math.round((currentDue.net_pending + entryAmount) * 100) / 100,
-        entries: [...currentDue.entries, ...result.entries],
-      };
-      const nextClients = priorDues.clients.filter((_, index) => index !== dueIndex);
-      const nextDues: DuesResponse = {
-        clients: [updatedDue, ...nextClients],
-        income_passbook: {
-          ...priorDues.income_passbook,
-          total_confirmed_earnings:
-            Math.round((priorDues.income_passbook.total_confirmed_earnings + entryAmount) * 100) / 100,
-          total_verified_jobs: priorDues.income_passbook.total_verified_jobs + 1,
-          active_clients: dueIndex >= 0
-            ? priorDues.income_passbook.active_clients
-            : priorDues.income_passbook.active_clients + 1,
-        },
-      };
-      const storedAttendance = readTodayAttendance();
-      const nextAttendance = {
-        date: getLocalDayKey(),
-        keys: Array.from(new Set([...storedAttendance.keys, attendanceKey])),
-      };
-      setWorkCards(nextWorkCards);
-      setLedgerEntries(nextLedgerEntries);
-      setDues(nextDues);
-      setTodayAttendance(nextAttendance);
-      safeLocalSet(LS_TODAY_ATTENDANCE_KEY, JSON.stringify(nextAttendance));
-      safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
-        workCards: nextWorkCards,
-        ledgerEntries: nextLedgerEntries,
-        dues: nextDues,
-        bankAlerts,
-      }));
-      playSuccess(audioMuted);
-      triggerSnapshotHighlight();
-      const message = activeLanguage === "en"
-        ? `Today's attendance has been marked for the work of ${card.client_name}.`
-        : `आज ${card.client_name} के काम की हाज़िरी लग चुकी है।`;
-      showToast(message, "success", {
-        entryIds: result.entries.map((entry) => entry.id),
-        cardIdCreated: result.work_card?.id ?? null,
-      });
-    } catch (err) {
-      showToast(
-        err instanceof Error ? `Could not mark attendance: ${err.message}` : "Could not mark attendance. Please try again.",
-        "info"
-      );
-    } finally {
-      attendanceInFlightRef.current.delete(attendanceKey);
-      setIsProcessing(false);
-    }
+  const handleQuickLogDay = (card: WorkCard) => {
+    const command = card.client_name+" · "+t.quickDayBtn;
+    if(isOffline){void processTranscript(card.client_name+" full day work","log");return}
+    setPendingParse({
+      status:"parsed",intent:"daily_log",work_card_draft:null,matched_card:card,
+      items:[{card_id:card.id,client_name:card.client_name,amount:card.daily_rate,days:1,entry_type:"earning",status:"confirmed",note:t.quickDayBtn}],
+      confidence:1,uncertain_field:null,net_balance_preview:card.daily_rate,candidates:[],
+      readback_text:command+" · "+formatINR(card.daily_rate),normalized_transcript:command,engine:"local",settlement_summary:null
+    });
   };
 
   const handleAnalyzeBankSms = async (smsText: string, question?: string) => {
@@ -1192,43 +642,21 @@ export default function App() {
     return alert;
   };
 
-  const handleAnalyzeBankImage = async (payload: {
-    extracted_text?: string;
-    question?: string;
-  }) => {
-    const alert = await api.analyzeBankImage({
-      ...payload,
-      language: activeLanguage,
-      voice_gender: activeGender,
-    });
-    if (alert.category !== "not_bank" && alert.category !== "unreadable") {
-      await refreshData();
-    }
-    const toSpeak = alert.speech_text || alert.plain_summary;
-    if (alert.is_scam) {
-      playScamAlert(audioMuted);
-      window.setTimeout(() => {
-        speakWithGender(toSpeak, activeLanguage, { urgent: true });
-      }, 280);
-    } else {
-      speakWithGender(toSpeak);
-    }
-    return alert;
-  };
-
   const handleMarkPaid = async (cardId: number, amount: number) => {
-    await api.markDuePaid(cardId, { amount });
+    await api.markDuePaid(cardId, { amount }).catch(e=>{showToast("Payment failed. Check the balance and connection.","info");throw e});
     await refreshData();
     playSuccess(audioMuted);
     triggerSnapshotHighlight();
     showToast(`${formatINR(amount)} ${t.badgePaid}`, "success");
   };
 
-  const handleMarkPaidFromMatch = async (cardId: number, amount: number, clientName: string) => {
+  const handleMarkPaidFromMatch = async (cardId: number, amount: number, clientName: string, alertId:number) => {
+    if (!window.confirm(clientName+" · "+formatINR(amount)+" — "+t.markPaid+"?")) return;
     await api.markDuePaid(cardId, {
       amount,
+      alert_id:alertId,
       note: `Auto-matched UPI credit from ${clientName}`,
-    });
+    }).catch(e=>{showToast("Payment failed. Check the balance and connection.","info");throw e});
     await refreshData();
     playSuccess(audioMuted);
     triggerSnapshotHighlight();
@@ -1236,59 +664,66 @@ export default function App() {
     showToast(`${clientName}: ${t.badgePaid}`, "success");
   };
 
+  const handleToggleDemoDataMode = async () => {
+    setResetting(true);
+    try {
+      if (demoDataMode) {
+        await api.clearDemo();
+        setDemoDataMode(false);
+        setCompletedScenarioIds([]);
+        await refreshData();
+        showToast("Demo data cleared", "info");
+      } else {
+        await api.seedDemo();
+        setDemoDataMode(true);
+        await refreshData();
+        showToast("Demo data loaded", "success");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not toggle demo data", "info");
+    } finally {
+      setResetting(false);
+    }
+  };
+
   const handleRunDemoScenario = async (scenario: DemoScenario) => {
     setDemoOpen(false);
-    if (isOffline && scenario.type !== "offline_queue") setIsOffline(false);
-    if (scenario.type !== "passbook") setDemoPassbookOpen(false);
-    if (scenario.requiresDemoClients && workCards.length === 0 && ledgerEntries.length === 0 && bankAlerts.length === 0) {
-      try {
-        const seeded = await api.seedDemo();
-        safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
-        safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "demo");
-        safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
-          workCards: seeded.work_cards,
-          ledgerEntries: seeded.ledger_entries,
-          dues: seeded.dues,
-          bankAlerts: seeded.bank_alerts,
-        }));
-        setDemoDataMode(true);
-        safeLocalSet("shramvani_demo_data_mode", "true");
-        await refreshData();
-      } catch (err) {
-        showToast(err instanceof Error ? `Could not load demo clients: ${err.message}` : "Could not load demo clients", "info");
-        return;
-      }
-    }
-    const hindiWorkerTurn = activeLanguage === "hi" || activeLanguage === "hinglish";
-    const workerText = hindiWorkerTurn ? scenario.workerSpeechHindi : scenario.workerSpeechEnglish;
-    const workerLanguage: LanguageCode = hindiWorkerTurn ? "hi" : "en";
-    const markScenarioComplete = () => setCompletedScenarioIds((current) => current.includes(scenario.id) ? current : [...current, scenario.id]);
+    setCompletedScenarioIds((prev) => (prev.includes(scenario.id) ? prev : [...prev, scenario.id]));
+    if (scenario.type !== "offline_queue" && isOffline) setIsOffline(false);
 
     if (scenario.type === "bank_upload") {
       setActiveTab("bank");
-      await simulateTwoWayDemo({
-        workerText,
-        langCode: activeLanguage,
-        workerLanguage,
-        onWorkerEnd: async () => {
-          markScenarioComplete();
-          return activeLanguage === "en"
-            ? "The bank screenshot checker is open. Choose a bank or UPI payment screenshot to check whether it is genuine."
-            : "बैंक स्क्रीनशॉट जाँच खुल गई है। असली भुगतान की पुष्टि के लिए बैंक या यूपीआई स्क्रीनशॉट चुनें।";
-        },
-      });
+      showToast("Upload a bank or UPI screenshot to analyze", "info");
+      return;
+    }
+
+    if (scenario.type === "passbook") {
+      setActiveTab("dues");
+      showToast("Open Income Passbook to download PDF", "info");
+      return;
+    }
+
+    if (scenario.type === "offline_queue") {
+      setActiveTab("log");
+      setIsOffline(true);
+      const item: OfflineQueuedTranscript = {
+        id: `${Date.now()}`,
+        transcript: scenario.transcript,
+        language: activeLanguage,
+        activeTab: "log",
+        createdAt: new Date().toISOString(),
+      };
+      setOfflineQueue((prev) => [item, ...prev]);
+      showToast("Queued offline — switch back online to sync", "info");
       return;
     }
 
     if (scenario.type === "bank_sms") {
       setActiveTab("bank");
-      const workerPrompt = !hindiWorkerTurn
-        ? scenario.workerQuestionEnglish || "Is this a message saying money has arrived?"
-        : scenario.workerQuestion || "Kya yeh paisa aane ka message hai?";
+      const workerPrompt = scenario.workerQuestion || "Kya yeh paisa aane ka message hai?";
       await simulateTwoWayDemo({
-        workerText,
+        workerText: workerPrompt,
         langCode: activeLanguage,
-        workerLanguage,
         onWorkerEnd: async () => {
           setIsProcessing(true);
           try {
@@ -1304,8 +739,7 @@ export default function App() {
             if (alert.is_scam) {
               playScamAlert(audioMuted);
             }
-            markScenarioComplete();
-            return normalizeHindiAssistantSpeech(alert.speech_text || alert.plain_summary);
+            return adaptHindiGender(alert.speech_text || alert.plain_summary, activeGender);
           } catch (err) {
             showToast(err instanceof Error ? err.message : "Could not analyze bank SMS", "info");
             return "";
@@ -1317,58 +751,10 @@ export default function App() {
       return;
     }
 
-    if (scenario.type === "passbook") {
-      setActiveTab("dues");
-      await simulateTwoWayDemo({
-        workerText,
-        langCode: activeLanguage,
-        workerLanguage,
-        onWorkerEnd: async () => {
-          setDemoPassbookOpen(true);
-          markScenarioComplete();
-          return activeLanguage === "en"
-            ? "Here is your income passbook. Review the monthly earnings and download the PDF passbook using the button above."
-            : "यह रही आपकी कमाई की पासबुक। महीने की कमाई देखें और ऊपर दिए बटन से पीडीएफ पासबुक डाउनलोड करें।";
-        },
-      });
-      return;
-    }
-
-    if (scenario.type === "offline_queue") {
-      setActiveTab("log");
-      setIsOffline(true);
-      await simulateTwoWayDemo({
-        workerText,
-        langCode: activeLanguage,
-        workerLanguage,
-        onWorkerEnd: async () => {
-          const queued: OfflineQueuedTranscript = {
-            id: `demo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            transcript: scenario.transcript,
-            language: activeLanguage,
-            activeTab: "log",
-            createdAt: new Date().toLocaleTimeString("en-IN", {
-              hour: "numeric",
-              minute: "2-digit",
-              hour12: true,
-            }),
-          };
-          setOfflineQueue((current) => [queued, ...current]);
-          markScenarioComplete();
-          return activeLanguage === "en"
-            ? "You are offline. I added this voice entry to the queue and will sync it when you reconnect."
-            : "अभी इंटरनेट नहीं है। आपकी आवाज़ की एंट्री कतार में रख दी है और कनेक्शन आते ही सिंक हो जाएगी।";
-        },
-      });
-      return;
-    }
-
     setActiveTab("log");
-    const autoConfirmResponseRef: { current: VoiceParseResponse | null } = { current: null };
     await simulateTwoWayDemo({
-      workerText,
+      workerText: scenario.transcript,
       langCode: activeLanguage,
-      workerLanguage,
       onWorkerEnd: async () => {
         setIsProcessing(true);
         try {
@@ -1385,17 +771,8 @@ export default function App() {
           } else {
             setActiveTab("log");
             setPendingParse(res);
-            if (
-              res.status === "parsed" &&
-              !res.uncertain_field &&
-              (Boolean(res.work_card_draft) ||
-                (res.items.length > 0 && res.items.every((item) => item.card_id !== null && !item.uncertain)))
-            ) {
-              autoConfirmResponseRef.current = res;
-            }
           }
-          markScenarioComplete();
-          return normalizeHindiAssistantSpeech(res.speech_text || res.readback_text);
+          return adaptHindiGender(res.speech_text || res.readback_text, activeGender);
         } catch (err) {
           showToast(err instanceof Error ? err.message : "Could not process voice input", "info");
           return "";
@@ -1404,82 +781,19 @@ export default function App() {
         }
       },
     });
-
-    const autoConfirmResponse = autoConfirmResponseRef.current;
-    if (autoConfirmResponse) {
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 450));
-      setDemoConfirmAnimating(true);
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 1050));
-      try {
-        const saved = await handleConfirmLedger(
-          autoConfirmResponse.items,
-          autoConfirmResponse.work_card_draft
-        );
-        if (saved) {
-          speakWithGender(
-            activeLanguage === "en"
-              ? "Confirmed and saved to your work ledger."
-              : "जी, पुष्टि करके काम के खाते में सेव कर दिया है।"
-          );
-        }
-      } finally {
-        setDemoConfirmAnimating(false);
-      }
-    }
-  };
-
-  const handleToggleDemoDataMode = async () => {
-    const nextMode = !demoDataMode;
-    setResetting(true);
-    try {
-      clearLocalDemoState();
-      let seededData: Awaited<ReturnType<typeof api.seedDemo>> | null = null;
-      if (nextMode) {
-        seededData = await api.seedDemo();
-      } else {
-        await api.clearDemo();
-      }
-      safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
-      safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, nextMode ? "demo" : "empty");
-      await resetWorkerNameForDemo();
-      setDemoDataMode(nextMode);
-      safeLocalSet("shramvani_demo_data_mode", String(nextMode));
-      if (seededData) {
-        const seeded = seededData;
-        safeLocalSet(LS_DATA_CACHE_KEY, JSON.stringify({
-          workCards: seeded.work_cards,
-          ledgerEntries: seeded.ledger_entries,
-          dues: seeded.dues,
-          bankAlerts: seeded.bank_alerts,
-        }));
-      }
-      await refreshData();
-      showToast(nextMode ? (activeLanguage === "en" ? "Demo data loaded." : "डेमो डेटा लोड हो गया।") : t.demoClearedMsg, "success");
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Could not update demo data", "info");
-    } finally {
-      setResetting(false);
-    }
   };
 
   const handleResetDemo = async () => {
+    if (!window.confirm("Reset all ledger data and queued entries to the sample data?")) return;
     setResetting(true);
     try {
-      await api.clearDemo();
-      clearLocalDemoState();
-      safeLocalSet(LS_ACCOUNT_INITIALIZED_KEY, "true");
-      safeLocalSet(LS_ACCOUNT_DATA_MODE_KEY, "empty");
-      await resetWorkerNameForDemo();
-      setDemoDataMode(false);
-      safeLocalSet("shramvani_demo_data_mode", "false");
+      await api.resetDemo();
+      setOfflineQueue([]);
+      setPendingParse(null);
+      setActiveSettlementCardId(null);
       await refreshData();
       setDemoOpen(false);
-      showToast(t.demoClearedMsg, "success");
-    } catch (err) {
-      showToast(
-        err instanceof Error ? `Could not clear demo data: ${err.message}` : "Could not clear demo data. Please try again.",
-        "info"
-      );
+      showToast("Demo data reset cleanly!", "success");
     } finally {
       setResetting(false);
     }
@@ -1522,22 +836,21 @@ export default function App() {
   };
 
   const handleTestDraftVoice = () => {
+    const draftGender: VoiceGender = profileDraft.voiceGender === "male" ? "male" : "female";
     const draftSpeed: VoiceSpeed = profileDraft.voiceSpeed || "normal";
     const sample =
       activeLanguage === "en"
         ? "Namaste! I am your ShramVani voice companion. Your accounts are safe with me."
-        : "नमस्ते! श्रमवाणी में आपका स्वागत है। मैं आपका हिसाब संभाल रही हूँ।";
+        : draftGender === "male"
+        ? "नमस्ते जी! मैं मधुर बोल रहा हूँ। आपका सारा काम और हिसाब मैं संभाल लूँगा।"
+        : "नमस्ते जी! मैं स्वरा बोल रही हूँ। आपका सारा काम और हिसाब मैं संभाल लूँगी।";
     // Save temporarily & play immediately using selected persona/speed
     handleSaveWorkerProfile(profileDraft);
-    const prevSpeak = normalizeHindiAssistantSpeech(sample);
+    const prevSpeak = adaptHindiGender(sample, draftGender);
     speak(prevSpeak, activeLanguage, { urgent: draftSpeed === "fast" ? false : false });
   };
 
-  const micState: MicState = demoRole === "worker"
-    ? "listening"
-    : demoRole === "assistant"
-    ? "speaking"
-    : isListening
+  const micState: MicState = isListening
     ? "listening"
     : isProcessing || isDemoProcessing
     ? "processing"
@@ -1556,14 +869,8 @@ export default function App() {
       stopSpeaking();
     } else if (micState === "idle") {
       // Explicit user tap only
-      setPromptSuggestionsSignal((signal) => signal + 1);
       startListening();
     }
-  };
-
-  const handleMicHoldStart = () => {
-    setPromptSuggestionsSignal((signal) => signal + 1);
-    startListening();
   };
 
   const pendingDuesCount = useMemo(
@@ -1573,25 +880,19 @@ export default function App() {
 
   const hasScamAlert = useMemo(() => bankAlerts.some((a) => a.is_scam), [bankAlerts]);
 
+  const en = activeLanguage==="en";
+  const clients = dues?.clients || [];
+  const pending = clients.reduce((sum,c)=>sum+Math.max(0,c.net_pending),0);
+  const main = useRef<HTMLElement>(null);
+  useEffect(()=>{
+    const stage=main.current?.querySelector<HTMLElement>(".log .overview");
+    main.current?.scrollTo(0, stage && (pendingParse || isListening) ? stage.offsetTop+stage.offsetHeight-95 : 0);
+  },[activeTab,pendingParse,isListening]);
+  useEffect(()=>{document.documentElement.lang=activeLanguage==="hinglish"?"hi-Latn":activeLanguage},[activeLanguage]);
   return (
-    <div className="min-h-dvh w-full bg-[#E2E8F0] flex justify-center md:items-center md:py-4">
-      <div
-        ref={frameRef}
-        className="w-full max-w-[408px] h-dvh md:h-[780px] md:max-h-[calc(100dvh-32px)] md:rounded-[36px] bg-[#F8FAFC] md:border-[6px] md:border-[#0F172A] relative flex flex-col overflow-hidden print-reset-frame"
-      >
-        {showWelcomeScreen ? (
-          <WelcomeScreen
-            language={activeLanguage}
-            hasSavedLanguage={Boolean(savedLang)}
-            onGetStarted={handleWelcomeGetStarted}
-            onStartTutorial={handleWelcomeStartTutorial}
-            onChangeLanguage={() => {
-              safeSessionSet(SS_WELCOMED_KEY, "1");
-              setShowWelcomeScreen(false);
-              setShowLanguageScreen(true);
-            }}
-          />
-        ) : showLanguageScreen ? (
+    <div>
+      <div ref={frameRef} className={"frame print-reset-frame "+(largeText?"big":"")}>
+        {showLanguageScreen ? (
           <LanguageScreen
             currentLanguage={savedLang}
             offline={isOffline}
@@ -1599,41 +900,44 @@ export default function App() {
           />
         ) : (
           <>
-            <TopBar
+            <TopBar tab={activeTab} navigate={setActiveTab}
               language={activeLanguage}
               workerName={workerProfile.name}
               isOffline={isOffline}
               offlineCount={offlineQueue.length}
+              largeText={largeText}
               onOpenProfileModal={() => {
                 setProfileDraft(workerProfile);
                 setProfileModalOpen(true);
               }}
               onOpenLanguagePicker={() => setShowLanguageScreen(true)}
+              onToggleOffline={handleToggleOffline}
+              onToggleLargeText={handleToggleLargeText}
               onOpenDemo={() => setDemoOpen(true)}
               onOpenTutorial={handleOpenTutorial}
             />
 
             {/* Top Emerald Undo Toast Banner */}
             {toast && (
-              <div className="absolute top-14 left-3.5 right-3.5 z-40 no-print">
+              <div role="status" className="toast no-print">
                 <div
-                  className={`px-4 py-3.5 rounded-2xl flex items-start gap-3 animate-slideUp border shadow-lg ${
+                  className={`px-3.5 py-2.5 rounded-2xl flex items-center gap-2.5 animate-slideUp border ${
                     toast.kind === "success"
                       ? "bg-[#16A34A] text-white border-[#15803D]"
                       : "bg-[#0F172A] text-white border-[#334155]"
                   }`}
                 >
-                  <div className="w-7 h-7 mt-0.5 rounded-full bg-white/20 flex items-center justify-center shrink-0">
+                  <div className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center shrink-0">
                     {toast.kind === "success" ? (
                       <CheckCircle2 className="w-3.5 h-3.5" />
                     ) : (
                       <Info className="w-3.5 h-3.5" />
                     )}
                   </div>
-                  <div className="min-w-0 flex-1 leading-snug">
-                    <div className="text-[15px] font-bold whitespace-normal break-words">{toast.text}</div>
+                  <div className="min-w-0 flex-1 leading-tight">
+                    <div className="text-[13px] font-bold truncate">{toast.text}</div>
                     {toast.kind === "success" && (
-                      <div className="text-[12px] opacity-90 whitespace-normal break-words mt-1">
+                      <div className="text-[11px] opacity-90 truncate mt-0.5">
                         {t.snapshotUpdatedSub}
                       </div>
                     )}
@@ -1642,29 +946,66 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleUndoToast}
-                      className="px-2.5 py-1.5 mt-0.5 rounded-full bg-white text-[#0F172A] text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0"
+                      className="px-2.5 py-1 rounded-full bg-white text-[#0F172A] text-[10.5px] font-extrabold inline-flex items-center gap-1 shrink-0"
                     >
                       <RotateCcw className="w-2.5 h-2.5" />
                       <span>{t.undoBtn}</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setToast(null)}
-                    aria-label={activeLanguage === "en" ? "Close notification" : "सूचना बंद करें"}
-                    title={activeLanguage === "en" ? "Close" : "बंद करें"}
-                    className="w-7 h-7 mt-0.5 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center shrink-0"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
                 </div>
               </div>
             )}
 
-            <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-4 space-y-4 relative z-10">
+            <main ref={main}>
+            <div className={"wrap workspace "+activeTab}>
+            <div className="line titlebar no-print"><div>
+              <h1>{activeTab==="log" ? (en?"Work overview":t.workLogViewTab) : activeTab==="dues"?t.pendingDuesHeading:t.bankShieldHeading}</h1>
+              <div><CalendarDays size={15}/>{new Date().toLocaleDateString(en||activeLanguage==="hinglish"?"en-IN":activeLanguage+"-IN",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>
+            </div>
+            <button className="primary" onClick={()=>setManual("entry")}><Plus size={18}/>{en?"Add entry":t.tabLog}</button></div>
+            <div className="overview no-print">
+            {activeTab==="log" && <section data-tour="snapshot" className="balance">
+              <div className="sky"/>
+              <div className="flex items-center gap-2"><Wallet size={18}/>{en?"Total pending":t.totalPendingLabel}
+                <button className="icon" title={t.speakBalanceBtn} onClick={()=>speakWithGender(t.totalPendingLabel+" "+formatINR(pending))}><Speaker size={16}/></button>
+              </div>
+              <button className="amount" onClick={()=>setActiveTab("dues")}>{formatINR(pending)}<ArrowUpRight size={24}/></button>
+              <button className="sub" onClick={()=>setActiveTab("dues")}>{en?"From "+pendingDuesCount+" client"+(pendingDuesCount===1?"":"s"):t.tabDues+" · "+pendingDuesCount}</button>
+              <div className="metrics">
+                {([["total_earnings",t.badgeEarned,Coins],["total_advances",en?"Advances":t.badgeAdvance,CircleDollarSign],["total_parts",t.badgeParts,Tool]] as const).map(([key,label,Icon])=>
+                  <div key={key}><span><Icon size={15}/>{label}</span><b>{formatINR(clients.reduce((a,c)=>a+c[key],0))}</b></div>)}
+              </div>
+            </section>}
+            <MicDock
+              language={activeLanguage}
+              voiceGender={activeGender}
+              activeTab={activeTab}
+              micState={micState}
+              demoRole={demoRole}
+              interimText={[confirmedText, interimText].filter(Boolean).join(" ")}
+              silenceRemainingMs={silenceRemainingMs}
+              silenceTotalMs={silenceTotalMs}
+              lastSpokenText={lastSpokenText}
+              audioMuted={audioMuted}
+              pendingDuesCount={pendingDuesCount}
+              hasScamAlert={hasScamAlert}
+              openTypeBarSignal={openTypeBarSignal}
+              onSelectTab={setActiveTab}
+              onMicTap={handleMicTap}
+              onMicStartHold={() => startListening()}
+              onMicReleaseHold={stopListening}
+              onReplayLast={replayLast}
+              onToggleMute={handleToggleMute}
+              onSkipDemo={stopDemo}
+              onSubmitTypedTranscript={(text) => processTranscript(text)}
+            />
+
+            </div>
+            {manual && <ManualEntry language={activeLanguage} initial={manual} cards={workCards} close={()=>setManual(null)} save={handleConfirmLedger}/>}
               {activeTab === "log" && (
-                <LogTab
+                <LogTab addClient={()=>setManual("client")}
                   language={activeLanguage}
+                  voiceGender={activeGender}
                   workCards={workCards}
                   ledgerEntries={ledgerEntries}
                   dues={dues}
@@ -1675,7 +1016,6 @@ export default function App() {
                   demoRole={demoRole}
                   hearingLocale={hearingLocale}
                   isProcessing={isProcessing || isDemoProcessing}
-                  todayAttendanceKeys={todayAttendance.date === getLocalDayKey() ? todayAttendance.keys : []}
                   confirmedText={confirmedText}
                   interimText={interimText}
                   silenceRemainingMs={silenceRemainingMs}
@@ -1684,8 +1024,7 @@ export default function App() {
                   audioCoachingHint={audioCoachingHint}
                   highlightSnapshot={snapshotHighlight}
                   focusRepairSignal={focusRepairSignal}
-                  promptSuggestionsSignal={promptSuggestionsSignal}
-                  demoConfirmAnimating={demoConfirmAnimating}
+                  forceViewMode={tutorialOpen && tutorialStep === 4 ? "worklog" : null}
                   onQuickLogDay={handleQuickLogDay}
                   onConfirm={handleConfirmLedger}
                   onDismissPending={() => setPendingParse(null)}
@@ -1718,7 +1057,7 @@ export default function App() {
                   ledgerEntries={ledgerEntries}
                   workerProfile={workerProfile}
                   activeSettlementCardId={activeSettlementCardId}
-                  forcePassbookOpen={(tutorialOpen && tutorialStep === 6) || demoPassbookOpen}
+                  forcePassbookOpen={tutorialOpen && tutorialStep === 6}
                   onClearSettlementTrigger={() => setActiveSettlementCardId(null)}
                   onMarkPaid={handleMarkPaid}
                   onSpeak={(txt) => speakWithGender(txt)}
@@ -1731,36 +1070,12 @@ export default function App() {
                   alerts={bankAlerts}
                   isOffline={isOffline}
                   onAnalyzeSms={handleAnalyzeBankSms}
-                  onAnalyzeImage={handleAnalyzeBankImage}
+
                   onMarkPaidFromMatch={handleMarkPaidFromMatch}
                   onSpeak={(txt, opts) => speakWithGender(txt, activeLanguage, opts)}
                 />
               )}
-            </main>
-
-            <MicDock
-              language={activeLanguage}
-              activeTab={activeTab}
-              micState={micState}
-              demoRole={demoRole}
-              interimText={[confirmedText, interimText].filter(Boolean).join(" ")}
-              silenceRemainingMs={silenceRemainingMs}
-              silenceTotalMs={silenceTotalMs}
-              lastSpokenText={lastSpokenText}
-              audioMuted={audioMuted}
-              pendingDuesCount={pendingDuesCount}
-              hasScamAlert={hasScamAlert}
-              openTypeBarSignal={openTypeBarSignal}
-              tutorialMicIcon={tutorialOpen && tutorialStep === 3}
-              onSelectTab={setActiveTab}
-              onMicTap={handleMicTap}
-              onMicStartHold={handleMicHoldStart}
-              onMicReleaseHold={stopListening}
-              onReplayLast={replayLast}
-              onToggleMute={handleToggleMute}
-              onSkipDemo={stopDemo}
-              onSubmitTypedTranscript={(text) => processTranscript(text)}
-            />
+            </div></main>
 
             <DemoDrawer
               open={demoOpen}
@@ -1784,7 +1099,7 @@ export default function App() {
               language={activeLanguage}
               voiceGender={activeGender}
               containerRef={frameRef}
-              onSpeak={speakTutorial}
+              onSpeak={(txt) => speakWithGender(txt)}
               onStopSpeaking={stopSpeaking}
               onSkip={handleSkipTutorial}
               onLoadSampleAndStart={handleTutorialLoadSample}
@@ -1890,28 +1205,6 @@ export default function App() {
                         className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
                       />
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block font-bold text-[#475569] mb-1">City (Optional)</label>
-                        <input
-                          type="text"
-                          value={profileDraft.city || ""}
-                          onChange={(e) => setProfileDraft({ ...profileDraft, city: e.target.value })}
-                          placeholder="e.g. Patna"
-                          className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-bold text-[#475569] mb-1">State (Optional)</label>
-                        <input
-                          type="text"
-                          value={profileDraft.state || ""}
-                          onChange={(e) => setProfileDraft({ ...profileDraft, state: e.target.value })}
-                          placeholder="e.g. Bihar"
-                          className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
-                        />
-                      </div>
-                    </div>
                     <div>
                       <label className="block font-bold text-[#475569] mb-1">
                         {t.profileTradeLabel}
@@ -1932,11 +1225,12 @@ export default function App() {
                       </label>
                       <input
                         type="text"
+                        pattern="[^@\s]+@[^@\s]+"
                         value={profileDraft.upiId}
                         onChange={(e) =>
                           setProfileDraft({ ...profileDraft, upiId: e.target.value })
                         }
-                        placeholder="yourname@upi (placeholder)"
+                        placeholder="e.g. rajesh@okicici"
                         className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
                       />
                     </div>

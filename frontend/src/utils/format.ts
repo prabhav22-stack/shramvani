@@ -615,27 +615,20 @@ export function formatPayoutMeta(
 /** Build localized Polite or Detailed WhatsApp reminder text */
 export function buildLocalizedWhatsAppBill(
   client: ClientDueSummary,
-  upiId: string,
+  upiLink: string,
   mode: "polite" | "detailed",
-  lang: LanguageCode,
-  isPlaceholder = false
+  lang: LanguageCode
 ): string {
   const amt = Math.max(0, client.net_pending);
   const trade = getTradeMeta(client.trade, lang).label;
-  const placeholderNote = lang === "hi"
-    ? " (placeholder — अपनी UPI ID डालें)"
-    : lang === "hinglish"
-    ? " (placeholder — apni UPI ID se badlein)"
-    : " (placeholder — replace with your own)";
-  const upiLine = `UPI ID: ${upiId}${isPlaceholder ? placeholderNote : ""}`;
 
   if (lang === "hi") {
     if (mode === "polite") {
       return [
         `नमस्ते ${client.client_name},`,
         `${trade} काम का कुल ${formatINR(amt)} बकाया है।`,
-        `कृपया सुविधा अनुसार इस UPI ID पर भुगतान करें:`,
-        upiLine,
+        upiLink ? `कृपया सुविधा अनुसार इस UPI लिंक से भुगतान कर दें:` : "",
+        upiLink,
         `धन्यवाद — ShramVani`,
       ].join("\n");
     }
@@ -648,8 +641,8 @@ export function buildLocalizedWhatsAppBill(
       client.total_payments > 0 ? `• प्राप्त भुगतान: -${formatINR(client.total_payments)}` : null,
       `*कुल बाकी: ${formatINR(amt)}*`,
       ``,
-      `UPI से भुगतान करें:`,
-      upiLine,
+      upiLink ? `UPI से भुगतान करें:` : "",
+      upiLink,
     ]
       .filter(Boolean)
       .join("\n");
@@ -660,8 +653,8 @@ export function buildLocalizedWhatsAppBill(
       return [
         `Namaste ${client.client_name},`,
         `A gentle reminder for ${trade} work: ${formatINR(amt)} is pending.`,
-        `Pay using this UPI ID:`,
-        upiLine,
+        upiLink ? `Pay easily via UPI:` : "",
+        upiLink,
         `Thank you — ShramVani`,
       ].join("\n");
     }
@@ -674,8 +667,8 @@ export function buildLocalizedWhatsAppBill(
       client.total_payments > 0 ? `• Paid: -${formatINR(client.total_payments)}` : null,
       `*Net Pending Due: ${formatINR(amt)}*`,
       ``,
-      `Pay via UPI ID:`,
-      upiLine,
+      upiLink ? `Pay via UPI:` : "",
+      upiLink,
     ]
       .filter(Boolean)
       .join("\n");
@@ -686,8 +679,8 @@ export function buildLocalizedWhatsAppBill(
     return [
       `Namaste ${client.client_name},`,
       `${trade} kaam ka ${formatINR(amt)} baaki hai ji.`,
-      `Suvidha anusaar is UPI ID par pay karein:`,
-      upiLine,
+      upiLink ? `Suvidha anusaar is UPI link se pay kar dein:` : "",
+      upiLink,
       `Dhanyavaad — ShramVani`,
     ].join("\n");
   }
@@ -701,8 +694,8 @@ export function buildLocalizedWhatsAppBill(
     client.total_payments > 0 ? `• Paid: -${formatINR(client.total_payments)}` : null,
     `*Kul Baaki (Net Due): ${formatINR(amt)}*`,
     ``,
-    `UPI ID par pay karein:`,
-    upiLine,
+    upiLink ? `UPI se turant pay karein:` : "",
+    upiLink,
   ]
     .filter(Boolean)
     .join("\n");

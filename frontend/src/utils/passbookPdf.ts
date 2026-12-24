@@ -1,7 +1,6 @@
 import { jsPDF } from "jspdf";
 import QRCode from "qrcode";
 import { DuesResponse, LedgerEntry, WorkerProfile } from "../types";
-import { isPlaceholderUpiId, UPI_PLACEHOLDER } from "./upi";
 
 async function computeVerificationHash(seed: string): Promise<string> {
   try {
@@ -25,29 +24,8 @@ async function computeVerificationHash(seed: string): Promise<string> {
 }
 
 function fmtRs(val: number): string {
-  const safe = Number.isFinite(val) ? Math.round(val) : 0;
+  const safe = Number.isFinite(val) ? val : 0;
   return `Rs. ${safe.toLocaleString("en-IN")}`;
-}
-
-const DEVANAGARI_ASCII: Record<string, string> = Object.fromEntries([
-  ["अ", "a"], ["आ", "aa"], ["इ", "i"], ["ई", "ee"], ["उ", "u"], ["ऊ", "oo"], ["ऋ", "ri"], ["ए", "e"], ["ऐ", "ai"], ["ओ", "o"], ["औ", "au"],
-  ["क", "k"], ["ख", "kh"], ["ग", "g"], ["घ", "gh"], ["ङ", "ng"], ["च", "ch"], ["छ", "chh"], ["ज", "j"], ["झ", "jh"], ["ञ", "ny"],
-  ["ट", "t"], ["ठ", "th"], ["ड", "d"], ["ढ", "dh"], ["ण", "n"], ["त", "t"], ["थ", "th"], ["द", "d"], ["ध", "dh"], ["न", "n"],
-  ["प", "p"], ["फ", "ph"], ["ब", "b"], ["भ", "bh"], ["म", "m"], ["य", "y"], ["र", "r"], ["ल", "l"], ["व", "v"], ["श", "sh"], ["ष", "sh"], ["स", "s"], ["ह", "h"],
-  ["क्ष", "ksh"], ["त्र", "tr"], ["ज्ञ", "gy"], ["ा", "a"], ["ि", "i"], ["ी", "ee"], ["ु", "u"], ["ू", "oo"], ["ृ", "ri"], ["े", "e"], ["ै", "ai"], ["ो", "o"], ["ौ", "au"], ["ं", "n"], ["ः", "h"], ["्", ""],
-  ["०", "0"], ["१", "1"], ["२", "2"], ["३", "3"], ["४", "4"], ["५", "5"], ["६", "6"], ["७", "7"], ["८", "8"], ["९", "9"],
-]);
-
-function pdfSafeText(value: unknown, fallback: string): string {
-  const source = String(value ?? "").normalize("NFC");
-  let ascii = "";
-  for (const char of source) ascii += DEVANAGARI_ASCII[char] ?? char;
-  ascii = ascii
-    .replace(/[^\x20-\x7E]/g, " ")
-    .replace(/([a-z])a(?=$|[\s.,!?])/gi, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
-  return ascii || fallback;
 }
 
 /**
@@ -71,24 +49,19 @@ export async function generateAndDownloadPassbookPdf(
     `${workerProfile.name}|${workerProfile.upiId}|${pb.total_confirmed_earnings}|${pb.total_verified_jobs}|${generatedOn}`
   );
 
-  const hasRealUpiId = !isPlaceholderUpiId(workerProfile.upiId);
-  const upiId = hasRealUpiId ? workerProfile.upiId.trim() : UPI_PLACEHOLDER;
+  const upiId = (workerProfile.upiId || "").trim();
   const payee = encodeURIComponent(workerProfile.name || "ShramVaniWorker");
-  const upiPayload = hasRealUpiId
-    ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${payee}&cu=INR`
-    : "";
+  const upiPayload = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${payee}&cu=INR`;
 
   let qrDataUrl = "";
-  if (upiPayload) {
-    try {
-      qrDataUrl = await QRCode.toDataURL(upiPayload, {
-        width: 160,
-        margin: 1,
-        color: { dark: "#0F172A", light: "#FFFFFF" },
-      });
-    } catch {
-      qrDataUrl = "";
-    }
+  try {
+    if (upiId) qrDataUrl = await QRCode.toDataURL(upiPayload, {
+      width: 160,
+      margin: 1,
+      color: { dark: "#0F172A", light: "#FFFFFF" },
+    });
+  } catch {
+    qrDataUrl = "";
   }
 
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
@@ -101,12 +74,12 @@ export async function generateAndDownloadPassbookPdf(
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(16);
-  doc.text("ShramVani - Verified Informal Income Passbook", 14, 13);
+  doc.text("ShramVani — Income Passbook", 14, 13);
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9.5);
-  doc.text(pdfSafeText(`Generated: ${generatedOn}   |   Period: ${pb.month_label}`, `Generated: ${generatedOn}`), 14, 21);
-  doc.text(`SHA-256 ID: SV-${verifyCode}`, pageW - 14, 21, { align: "right" });
+  doc.text(`Generated: ${generatedOn}   |   Period: ${pb.month_label}`, 14, 21);
+  doc.text(`Statement ID: SV-${verifyCode}`, pageW - 14, 21, { align: "right" });
 
   // 2. Worker Details Box + Scannable UPI QR Thumbnail
   doc.setFillColor(248, 250, 252);
@@ -116,15 +89,15 @@ export async function generateAndDownloadPassbookPdf(
   doc.setTextColor(15, 23, 42);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(12);
-  doc.text(pdfSafeText(workerProfile.name?.trim(), "ShramVani Karigar"), 18, 43);
+  doc.text(workerProfile.name?.trim() || "ShramVani Karigar", 18, 43);
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9.5);
   doc.setTextColor(71, 85, 105);
-  doc.text(pdfSafeText(`Trade: ${workerProfile.trade || "Karigar"}`, "Trade: Karigar"), 18, 49.5);
-  doc.text(pdfSafeText(`UPI ID: ${upiId}`, "UPI ID: unavailable"), 18, 55.5);
+  doc.text(`Trade: ${workerProfile.trade || "Karigar"}`, 18, 49.5);
+  doc.text(`UPI ID: ${upiId}`, 18, 55.5);
   if (workerProfile.eshramUan?.trim()) {
-    doc.text(pdfSafeText(`e-Shram UAN: ${workerProfile.eshramUan.trim()}`, "e-Shram UAN: saved"), 18, 61.5);
+    doc.text(`e-Shram UAN: ${workerProfile.eshramUan.trim()}`, 18, 61.5);
   }
 
   if (qrDataUrl) {
@@ -132,16 +105,12 @@ export async function generateAndDownloadPassbookPdf(
     doc.setFontSize(7.5);
     doc.setTextColor(100, 116, 139);
     doc.text("Scan UPI QR", pageW - 31, 64.2, { align: "center" });
-  } else {
-    doc.setFontSize(6.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text("Set your real UPI ID to enable QR", pageW - 14, 64.2, { align: "right" });
   }
 
   // 3. Summary KPI Strip
   const kpis = [
-    { label: "Verified Earnings", val: fmtRs(pb.total_confirmed_earnings) },
-    { label: "Verified Jobs", val: String(pb.total_verified_jobs) },
+    { label: "Earnings", val: fmtRs(pb.total_confirmed_earnings) },
+    { label: "Recorded jobs", val: String(pb.total_verified_jobs) },
     { label: "Active Clients", val: String(pb.active_clients) },
     { label: "Total Settled", val: fmtRs(totalSettled) },
   ];
@@ -193,7 +162,7 @@ export async function generateAndDownloadPassbookPdf(
       doc.line(14, y + 7, pageW - 14, y + 7);
       doc.setTextColor(15, 23, 42);
       doc.text(generatedOn, 17, y + 5);
-      doc.text(pdfSafeText(c.client_name.slice(0, 26), "Regional-language client"), 48, y + 5);
+      doc.text(c.client_name.slice(0, 26), 48, y + 5);
       doc.text("Summary", 112, y + 5);
       doc.text(`${c.total_days}d work`, 136, y + 5);
       doc.text(fmtRs(c.total_earnings), pageW - 17, y + 5, { align: "right" });
@@ -210,10 +179,10 @@ export async function generateAndDownloadPassbookPdf(
       doc.setTextColor(71, 85, 105);
       doc.text(dateShort, 17, y + 5);
       doc.setTextColor(15, 23, 42);
-      doc.text(pdfSafeText((entry.client_name || "").slice(0, 24), "Regional-language client"), 48, y + 5);
+      doc.text((entry.client_name || "").slice(0, 24), 48, y + 5);
       doc.text(typeLabel, 112, y + 5);
       doc.setTextColor(71, 85, 105);
-      doc.text(pdfSafeText((entry.note || "").slice(0, 24), "Work detail"), 136, y + 5);
+      doc.text((entry.note || "").slice(0, 24), 136, y + 5);
       doc.setTextColor(15, 23, 42);
       doc.text(`${sign}${fmtRs(entry.amount)}`, pageW - 17, y + 5, { align: "right" });
       y += 7.5;
@@ -228,7 +197,7 @@ export async function generateAndDownloadPassbookPdf(
   doc.setFontSize(8.5);
   doc.setTextColor(22, 163, 74);
   doc.text(
-    "Verified Digital Wage Record — Informal Income Proof for Bank / Micro-Loan KYC",
+    "Self-reported work and income record",
     14,
     pageH - 12
   );
@@ -236,6 +205,6 @@ export async function generateAndDownloadPassbookPdf(
   doc.setTextColor(100, 116, 139);
   doc.text("ShramVani", pageW - 14, pageH - 12, { align: "right" });
 
-  doc.save("ShramVani_Verified_Income_Passbook.pdf");
+  doc.save("ShramVani_Income_Passbook.pdf");
   return `SV-${verifyCode}`;
 }

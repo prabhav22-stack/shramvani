@@ -1064,3 +1064,98 @@ def test_edge_tts_is_bounded_by_timeout(monkeypatch):
     monkeypatch.setattr(tts_engine, "TTS_TIMEOUT_SECONDS", 0.001)
     with pytest.raises(TimeoutError):
         tts_engine.synthesize_speech("slow test phrase", language="en").send(None)
+
+
+@pytest.mark.parametrize("phrase,kind,amount", [
+    ("Ramesh paid one thousand two hundred and thirty five", "payment", 1235),
+    ("Ramesh payment 2.5k", "payment", 2500),
+    ("Ramesh paid ₹1,250.50", "payment", 1250.50),
+    ("Ramesh paid one lakh twenty five thousand", "payment", 125000),
+    ("Ramesh worked 1.5 days", "earning", 975),
+    ("Ramesh worked 4 hours at 150 per hour", "earning", 600),
+    ("Ramesh 2 days at 800 per day", "earning", 1600),
+    ("Ramesh bought 2 brushes for 360", "parts", 360),
+    ("Sharma ji flat 302 paid 500", "payment", 500),
+    ("Ramesh 500 nahi 600 nahi 700 advance", "advance", 700),
+])
+def test_prices_identifiers_and_rates(sample_cards, phrase, kind, amount):
+    result = parse_voice_command(phrase, "en", sample_cards)
+    assert result.status == "parsed"
+    assert [(i.entry_type, i.amount) for i in result.items] == [(kind, amount)]
+
+
+def test_safe_fallbacks(sample_cards):
+    for phrase in ("Ramesh did not work", "Ramesh has not paid 800", "no work today"):
+        assert parse_voice_command(phrase, "en", sample_cards).status == "noise_retry"
+    result = parse_voice_command("send bill", "en", sample_cards)
+    assert result.status == "needs_disambiguation"
+    assert len(result.candidates) == len(sample_cards)
+    result = parse_voice_command("yesterday Sharma ji full day", "en", sample_cards)
+    assert all(c.items[0].work_date for c in result.candidates)
+
+
+def test_english_earnings_questions_are_read_only(sample_cards):
+    for phrase in ("How much did I earn today?", "How much have I earned today?"):
+        result = parse_voice_command(phrase, "en", sample_cards, today_earnings=420)
+        assert result.status == "query" and result.query_amount == 420 and not result.items
+
+
+@pytest.fixture()
+def scratch_ledger(tmp_path, monkeypatch):
+    import main
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "scratch.db"))
+    database.reset_db(str(tmp_path / "scratch.db"))
+    return main
+
+
+def test_backdated_confirmation_and_batch_rollback(scratch_ledger):
+    from fastapi import HTTPException
+    from models import LedgerConfirmRequest, LedgerItemDraft
+    app = scratch_ledger
+    before = app._fetch_today_earnings()
+    yesterday = parse_voice_command("yesterday Ramesh full day", "en", app.list_work_cards())
+    saved = app.confirm_ledger(LedgerConfirmRequest(items=yesterday.items))
+    assert saved["entries"][0].created_at.startswith(yesterday.items[0].work_date)
+    assert app._fetch_today_earnings() == before
+    count = len(app.list_ledger())
+    for day in ("2026-02-31", "2999-12-12"):
+        bad = LedgerItemDraft(card_id=1, entry_type="earning", amount=100, work_date=day)
+        with pytest.raises(HTTPException):
+            app.confirm_ledger(LedgerConfirmRequest(items=[*yesterday.items, bad]))
+        assert len(app.list_ledger()) == count
+
+
+def test_payment_cannot_be_applied_twice(scratch_ledger):
+    from fastapi import HTTPException
+    from models import BankAnalyzeRequest, MarkPaidRequest
+    app = scratch_ledger
+    credit = app.analyze_bank(BankAnalyzeRequest(sms_text="Rs. 630.00 credited to your A/c via UPI/CR from Ramesh."))
+    assert credit.matched_card_id
+    with pytest.raises(HTTPException):
+        app.mark_due_paid(credit.matched_card_id, MarkPaidRequest(amount=9999, alert_id=credit.id))
+    payload = MarkPaidRequest(amount=100, alert_id=credit.id)
+    app.mark_due_paid(credit.matched_card_id, payload)
+    with pytest.raises(HTTPException):
+        app.mark_due_paid(credit.matched_card_id, payload)
+
+
+@pytest.mark.parametrize("language,phrase", [
+    ("ta", "நேற்று Ramesh இரண்டு நாள் வேலை மற்றும் 200 முன்பணம்"),
+    ("te", "నిన్న Ramesh రెండు రోజులు పని మరియు 200 అడ్వాన్స్"),
+    ("mr", "काल Ramesh दोन दिवस काम आणि 200 उचल"),
+    ("kn", "ನಿನ್ನೆ Ramesh ಎರಡು ದಿನ ಕೆಲಸ ಮತ್ತು 200 ಮುಂಗಡ"),
+    ("bn", "গতকাল Ramesh দুই দিন কাজ এবং ২০০ অ্যাডভান্স"),
+    ("gu", "ગઈકાલે Ramesh બે દિવસ કામ અને ૨૦૦ ઉપાડ"),
+    ("ml", "ഇന്നലെ Ramesh രണ്ട് ദിവസം ജോലി കൂടാതെ 200 അഡ്വാൻസ്"),
+])
+def test_regional_work_and_advance(sample_cards, language, phrase):
+    result = parse_voice_command(phrase, language, sample_cards)
+    assert result.status == "parsed"
+    assert [(i.entry_type, i.amount) for i in result.items] == [("earning", 1300), ("advance", 200)]
+    assert all(i.work_date for i in result.items)
+
+
+def test_amount_alone_cannot_match_flat_number(sample_cards):
+    result = parse_voice_command("302 advance", "en", sample_cards)
+    assert result.status == "needs_disambiguation"
+    assert len(result.candidates) == 3

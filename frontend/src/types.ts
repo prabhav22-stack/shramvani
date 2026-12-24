@@ -71,6 +71,7 @@ export interface LedgerItemDraft {
   note: string;
   status: "confirmed" | "paid";
   uncertain?: boolean;
+  work_date?: string | null;
 }
 
 export interface SelfCorrectionItem {
